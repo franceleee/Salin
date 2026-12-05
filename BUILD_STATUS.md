@@ -1,3 +1,11 @@
+# Salin 1.0.10 — Salin Setup
+
+## What changed in 1.0.10
+
+- **Salin Setup** (new `installer/`, Franz: one-click installers for a regular user; the only choice is the folder; nothing specific to his drives). `salin_setup.exe` packs salin.exe and libmpv-2.dll, downloads ggml-medium.bin and silero_vad.onnx into `<folder>\models` from the same pinned URLs and SHA-256 as src/model.rs, installs the Visual C++ runtime when missing (Windows asks permission once; the setup exe has its own C runtime built in, installer/.cargo/config.toml), makes shortcuts and remembers the folder (HKCU\Software\Salin). Salin keeps settings, models and VoiceID beside salin.exe, so the folder holds everything; Setup never touches settings.json or voiceid. Unattended: `salin_setup.exe --folder <folder> [--report file] [--no-shortcuts]`. installer/src/setup_core.rs is the same file as in Bakal's and Lalim's installers. Install-Salin.ps1 / Uninstall-Salin.ps1 (the build-from-source path) are kept unchanged.
+- **The packed salin.exe is the laptop's CPU-only build** (no CUDA Toolkit on the laptop): live translation lags on any PC. A CUDA build packed on a PC with the CUDA Toolkit fixes that (build Salin with Build-Salin.ps1 there, then the installer).
+- Verification (laptop, 2026-12-05, CPU build): Build-Salin.ps1 builds 1.0.10; the installer builds. Unattended test install into a scratch folder: program files, speech model and speech detector downloaded and SHA-256 checked (Visual C++ runtime already there, shortcuts off for the test). The installed salin.exe was started on a separate hidden desktop and was still running after 15 s (it wrote its settings.json beside itself). Not tested: the GUI's Install button by hand, shortcuts, an NVIDIA PC. cargo test not run (Salin's app code unchanged).
+
 # Salin 1.0.9 — tray icon
 
 ## What changed in 1.0.9

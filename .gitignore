@@ -1,6 +1,7 @@
 # Build output (thousands of files) and local data. Without this, GitHub
 # Desktop lists every build file as a change.
 /target/
+/installer/target/
 /models/
 *.bin
 *.bin.download

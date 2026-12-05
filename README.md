@@ -1,8 +1,12 @@
-# Salin 1.0.9
+# Salin 1.0.10
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.10: Salin Setup
+
+- **One-click install** on any Windows 10/11 PC: `salin_setup.exe` (from this repository's newest GitHub release) asks only for the install folder, then puts Salin, the VoiceID player's library and the Whisper Medium speech model there, installs Microsoft's Visual C++ runtime if the PC lacks it, and makes desktop and Start menu shortcuts. Running it again updates Salin and keeps your settings, VoiceID cards and models.
 
 ## 1.0.9: tray icon
 
@@ -71,6 +75,13 @@ A standalone Windows desktop app that listens to PC playback audio (YouTube, vid
 - Main window based on Bakal 1.2.16: a compact tab row, dockable/resizable side panel that moves left or right, and a central transcript area. It follows Bakal’s square corners, dark panel colors, compact spacing, raised buttons, sunken controls and low-profile scrollbars.
 
 ## Install on Windows 10/11
+
+1. Download `salin_setup.exe` from this repository's newest release on GitHub and run it.
+2. Check the install folder (or pick another with **Browse…**) and press **Install**. Setup downloads the speech model (about 1.5 GB) and makes **Salin** shortcuts on the desktop and in the Start menu.
+
+Source: [installer/](installer/README.md).
+
+## Build and install from source
 
 1. Open the Salin source/repository folder in PowerShell.
 2. Run:
