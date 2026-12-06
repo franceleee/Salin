@@ -300,7 +300,7 @@ fn dropdown_beside_name<'a>(ui: &mut egui::Ui, label: &str, help: &str, choices:
     let font_id = egui::TextStyle::Body.resolve(ui.style());
     let color = ui.visuals().text_color();
     let full = ui.fonts(|fonts| fonts.layout_no_wrap(label.to_owned(), font_id.clone(), color).size().x).ceil();
-    let name_width = full.min(row.width() * DROPDOWN_NAME_CAP);
+    let name_width = dropdown_name_width(full, row.width());
     let (rect, response) = ui.allocate_exact_size(egui::vec2(name_width, 18.0), egui::Sense::hover());
     let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font_id, color);
     job.wrap = egui::text::TextWrapping { max_width: name_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
@@ -330,11 +330,27 @@ fn dropdown_beside_name<'a>(ui: &mut egui::Ui, label: &str, help: &str, choices:
     let room = ui.available_size_before_wrap().x;
     let wanted = (widest + chrome).ceil().max(ROW_BOX_WIDTH).min(room).max(DROPDOWN_MIN_WIDTH);
     // Rule 3: stretch to the right edge only when it would end within one number box of it.
-    if room - wanted < ROW_BOX_WIDTH {
+    dropdown_stretch_width(wanted, room)
+}
+
+/// A name's width: its own, but at most `DROPDOWN_NAME_CAP` of the row.
+fn dropdown_name_width(full: f32, row_width: f32) -> f32 {
+    full.min(row_width * DROPDOWN_NAME_CAP)
+}
+
+/// Rule 3: stretch to the right edge only when the dropdown would end within one number box
+/// (`ROW_BOX_WIDTH`, exactly one included) of it; otherwise keep its own width.
+fn dropdown_stretch_width(wanted: f32, room: f32) -> f32 {
+    if room - wanted <= ROW_BOX_WIDTH {
         room.max(DROPDOWN_MIN_WIDTH)
     } else {
         wanted
     }
+}
+
+/// How far right a name's dropdown moves to reach the column set by the widest name (`column`).
+fn dropdown_pad_to_column(column: f32, name_width: f32) -> f32 {
+    (column.max(name_width) - name_width).max(0.0)
 }
 
 /// How far a name's dropdown moves right so every dropdown of its section lines up. Rows with
@@ -351,7 +367,7 @@ fn dropdown_column_pad(ui: &egui::Ui, row: Rect, name_width: f32) -> f32 {
     if building > shown + 0.5 {
         ui.ctx().request_repaint();
     }
-    (shown.max(name_width) - name_width).max(0.0)
+    dropdown_pad_to_column(shown, name_width)
 }
 
 /// Label, then a dropdown right after it (see `dropdown_beside_name`). Returns true when the
@@ -576,5 +592,38 @@ mod tests {
         assert_eq!(wheel_step_value(0.5, 1, 0.1, 0.0, 1.0), 0.6);
         assert_eq!(wheel_step_value(0.95, 3, 0.1, 0.0, 1.0), 1.0);
         assert_eq!(wheel_step_value(10.0, -20, 1.0, 0.0, 100.0), 0.0);
+    }
+
+    #[test]
+    fn dropdown_keeps_its_own_width_when_far_from_the_edge() {
+        assert_eq!(dropdown_stretch_width(100.0, 300.0), 100.0);
+        // just beyond one number box from the edge
+        assert_eq!(dropdown_stretch_width(100.0, 100.0 + ROW_BOX_WIDTH + 0.5), 100.0);
+    }
+
+    #[test]
+    fn dropdown_stretches_when_within_one_box_of_the_edge() {
+        // exactly one box from the edge counts as within
+        assert_eq!(dropdown_stretch_width(100.0, 100.0 + ROW_BOX_WIDTH), 100.0 + ROW_BOX_WIDTH);
+        assert_eq!(dropdown_stretch_width(150.0, 200.0), 200.0);
+        // room narrower than the wanted width (or than the minimum) never goes below the minimum
+        assert_eq!(dropdown_stretch_width(120.0, 90.0), 90.0);
+        assert_eq!(dropdown_stretch_width(120.0, 20.0), DROPDOWN_MIN_WIDTH);
+    }
+
+    #[test]
+    fn dropdown_column_pad_lines_shorter_names_up() {
+        assert_eq!(dropdown_pad_to_column(80.0, 50.0), 30.0);
+        assert_eq!(dropdown_pad_to_column(80.0, 80.0), 0.0);
+        // the widest name itself (or a first frame with no column yet) is never pushed left or right
+        assert_eq!(dropdown_pad_to_column(40.0, 50.0), 0.0);
+        assert_eq!(dropdown_pad_to_column(0.0, 50.0), 0.0);
+    }
+
+    #[test]
+    fn dropdown_name_is_capped_at_forty_percent_of_the_row() {
+        assert_eq!(dropdown_name_width(60.0, 300.0), 60.0);
+        assert_eq!(dropdown_name_width(200.0, 300.0), 120.0);
+        assert!((dropdown_name_width(500.0, 250.0) - 100.0).abs() < 1e-4);
     }
 }
