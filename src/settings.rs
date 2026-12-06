@@ -57,6 +57,13 @@ pub struct Settings {
     pub layout: crate::tabs::PageLayout,
     pub live_split: f32,
     pub media_split: f32,
+    /// [Claude] 1.0.13 (Franz): Salin opens in Simple mode until "Open the
+    /// full app" is pressed; from then on it opens the full app (off when
+    /// missing, so an older settings file opens Simple mode once).
+    pub full_app: bool,
+    /// [Claude] 1.0.13 (Franz): the folder the person picked for the speech
+    /// models (all of Salin's models go there). None: <Salin's folder>\models.
+    pub model_folder: Option<PathBuf>,
 }
 
 /// [Claude] 1.0.11: a value this Salin can't read gives its default.
@@ -87,6 +94,8 @@ impl Default for Settings {
             layout: crate::tabs::PageLayout::Wide,
             live_split: crate::tabs::LIVE_SPLIT,
             media_split: crate::tabs::MEDIA_SPLIT,
+            full_app: false,
+            model_folder: None,
         }
     }
 }
@@ -159,6 +168,9 @@ mod tests {
         settings.live_split = 0.6;
         settings.media_split = 0.5;
         settings.overlay.hide_controls = false;
+        settings.full_app = true;
+        settings.overlay.fixed_size = true;
+        settings.model_folder = Some(PathBuf::from("D:/Speech models"));
         save(&path, &settings).unwrap();
         match load(&path) {
             Loaded::Ok(loaded) => assert_eq!(loaded, settings),
@@ -189,6 +201,10 @@ mod tests {
                 assert_eq!(loaded.live_split, crate::tabs::LIVE_SPLIT);
                 assert_eq!(loaded.media_split, crate::tabs::MEDIA_SPLIT);
                 assert!(loaded.overlay.hide_controls);
+                // [Claude] 1.0.13: older files open Simple mode, with the
+                // models in Salin's own folder.
+                assert!(!loaded.full_app);
+                assert_eq!(loaded.model_folder, None);
             }
             _ => panic!("partial settings did not load"),
         }

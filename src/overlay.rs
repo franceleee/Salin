@@ -17,6 +17,10 @@
 //! invisible until the mouse is over the overlay. Locked, hovering shows only
 //! the lock, the one place that takes a click; every other click passes
 //! through.
+//!
+//! [Claude] 1.0.13 (Franz): "Keep the box the same size" (fixed_size): the
+//! overlay stays the size it was given and never grows; lines that don't fit
+//! drop their oldest first, and the background is one box filling it.
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -51,6 +55,10 @@ pub struct OverlaySettings {
     /// [Claude] 1.0.12 (Franz): the bar, its buttons and the edges are
     /// invisible until the mouse is over the overlay (on when missing).
     pub hide_controls: bool,
+    /// [Claude] 1.0.13 (Franz): the box keeps the size the user gave it: the
+    /// window never grows for long lines, and with a background the box fills
+    /// the whole overlay, with or without text (off when missing).
+    pub fixed_size: bool,
     pub show_live_line: bool,
     pub max_lines: u32,
     pub hold_seconds: f32,
@@ -82,6 +90,7 @@ impl Default for OverlaySettings {
             enabled: true,
             locked: false,
             hide_controls: true,
+            fixed_size: false,
             show_live_line: true,
             max_lines: 2,
             hold_seconds: 7.0,
@@ -753,8 +762,11 @@ mod native {
         LAST_SIGNATURE.with(|cell| cell.set(signature));
         let scale = dpi as f32 / 96.0;
         // While the user moves or resizes it, the window keeps its size.
+        // [Claude] 1.0.13: with a fixed size it never grows.
         let target = if dragging() {
             rect
+        } else if settings.fixed_size {
+            base
         } else {
             let needed = unsafe { needed_height((base.right - base.left) as f32, scale, &settings, &finals, partial.as_deref()) };
             grown_rect(base, needed)
@@ -1223,7 +1235,11 @@ mod native {
         }
 
         let background = argb(s.background_color, s.background_alpha);
-        if s.background_alpha > 0.0 {
+        // [Claude] 1.0.13 (Franz): a fixed-size overlay is one box the size of
+        // the overlay, there whether or not a line is showing.
+        if s.fixed_size && s.background_alpha > 0.0 && s.background != BackgroundStyle::None {
+            unsafe { fill_rect(graphics, RectF { X: 0.0, Y: 0.0, Width: w, Height: h }, background) };
+        } else if s.background_alpha > 0.0 {
             match s.background {
                 BackgroundStyle::PerLine => {
                     for line in &lines {
@@ -1307,6 +1323,8 @@ mod tests {
         let height: i32 = std::env::var("SALIN_PREVIEW_H").ok().and_then(|v| v.parse().ok()).unwrap_or(170);
         // [Claude] 1.0.12: SALIN_PREVIEW_CONTROLS draws the bar, its buttons and the frame.
         let controls = std::env::var("SALIN_PREVIEW_CONTROLS").is_ok();
+        // [Claude] 1.0.13: SALIN_PREVIEW_FIXED draws a fixed-size box.
+        settings.fixed_size = std::env::var("SALIN_PREVIEW_FIXED").is_ok();
         let pixels = native::preview(width, height, &settings, &[("Ana: Good evening, and welcome to the news.".to_owned(), Some([255, 138, 128])), ("Heavy rain is expected in the north tonight.".to_owned(), None)], Some("The south stays dry and"), controls);
         // Composite over a checkerboard so transparency is visible.
         let mut bmp = Vec::new();
@@ -1407,5 +1425,7 @@ mod tests {
         assert_eq!(loaded.font_family, "Segoe UI");
         // [Claude] 1.0.12: older files hide the controls until hovered.
         assert!(loaded.hide_controls);
+        // [Claude] 1.0.13: and let the overlay grow as before.
+        assert!(!loaded.fixed_size);
     }
 }

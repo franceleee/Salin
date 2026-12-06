@@ -1,3 +1,34 @@
+# Salin 1.0.13 — Simple mode, guided model install, guided Gemini setup
+
+## What changed in 1.0.13 (Franz, 2026-12-05)
+
+Requests:
+- Setup: launch the exe, it asks where to install (default shown), it installs.
+- First launch shows a simple mode: Start, the caption panel, limited overlay settings and simple settings, enough to get live transcription going quickly, with hover tooltips on every element. An "Install model" section asks whether to install Whisper automatically and which folder (default shown).
+- A "full app" section: clicking it shows the full app from then on; otherwise Simple mode is always shown.
+- Whisper is the default (Simple mode); Gemini is set up in the full app, as simply as possible: a step-by-step popup, "A Google account is needed", the link to where the key is made, and an empty box that pastes the copied key when clicked.
+- A "constant box size" option for the overlay.
+- Agreed in chat: Install model gets the chosen Whisper model (Medium by default); the folder picked holds all of Salin's models; the full app has a "Back to Simple mode" switch; only Salin's installer changes (`setup_core.rs`, shared with Bakal and Lalim, is untouched).
+
+- **Branch**: 1.0.13, made from 1.0.12 (it contained all of main).
+- **Setup** (`installer/src/main.rs`): the Speech model step, its model list and SHA-256 check are gone (sha2 dropped from installer/Cargo.toml). Steps: program files, Visual C++ runtime, shortcuts. Space needed: about 400 MB.
+- **Settings** (`settings.rs`): `full_app` (false when missing, so a 1.0.12 file opens Simple mode once) and `model_folder` (None: `<Salin>\models`). `overlay.fixed_size` (false when missing).
+- **Simple mode** (`src/app/simple.rs`): `show_simple` replaces the tabs and the bottom bar while `full_app` is false. Wide (≥ 900 px, overlay off): captions panel left, parts right; otherwise one column. Parts: Install model (first while the model is missing, last once installed), Start, Captions, Subtitle overlay, Translate, Full app. `active_engine` is Whisper while in Simple mode.
+  - Install model popup: Ask (Yes, install it / Not now), then Folder (box, Browse…, Use it for the suggested folder, Back, Install, Cancel). `prepare_model_folder`: whole path, folder made, a test file written and removed, free space ≥ the download + 200 MB. Then `set_model_dir` (Whisper, VAD, voiceprint, speaker finding, isolation all follow) and `begin_download`.
+  - Popups (`simple::popup`) dim and block the window behind them.
+- **Gemini key** (`src/gemini_key.rs`): Windows Credential Manager generic credential "Salin/Gemini API key" (CredReadW/CredWriteW/CredDeleteW, CRED_PERSIST_LOCAL_MACHINE), read once and cached. `gemini::api_key()` = saved key, else `GEMINI_API_KEY`. `check`: GET generativelanguage.googleapis.com/v1beta/models with the key in the x-goog-api-key header (not the URL); 200 works, 429 works but over its limit, API_KEY_INVALID → "not valid". The key is scrubbed from every message and shown masked (first 4 and last 4).
+- **Set up Gemini** (`src/app/gemini_setup.rs`): four steps (What Gemini is, Get your key, Paste your key, Check the key). Opens when Gemini is picked without a key, from **Set up Gemini…** under Engine, or on Start with Gemini and no key. A click on the empty box reads the clipboard (arboard). **Done** picks Gemini when the setup was opened by picking it. If saving fails, the key is used for this session only and the popup says so.
+- **Overlay** (`overlay.rs`): `fixed_size`: the window is always the user's rectangle (no `grown_rect`); with a background (per line or one box) one box fills the whole window, text or not. Checkbox in Live > Subtitle overlay and in Simple mode.
+- **Tooltips**: every Simple mode part, the top bar, and `controls::dropdown_row`'s dropdown itself (it was only on the label).
+- **Version**: Cargo.toml 1.0.13 (sync_version.ps1).
+
+Validation (laptop, 2026-12-05):
+- `cargo test --release`: 99 passed, 0 failed, 13 ignored. New: Simple mode with the overlay on and off in both layouts, both Install model steps and every Set up Gemini step drawn headless at 1280×800 and 760×480 (nothing wider than the window); Simple mode runs Whisper; settings keep `full_app`, `model_folder` and `fixed_size`; older files open Simple mode with the default folder; the model folder check (no path, no drive, made, test file removed, not enough room); key shape and masking.
+- `Build-Salin.ps1` (full release, CPU): built. `installer` `cargo build --release`: built (2 dead-code warnings in the shared setup_core.rs, as before).
+- Unattended install (`salin_setup.exe --folder target\setup-test --no-shortcuts`): program files written, VC++ runtime already there, no model downloaded, `result: installed`.
+- `overlay_preview` with SALIN_PREVIEW_FIXED at 900×90 and 900×260: the box fills the overlay; at 90 px only the newest line shows.
+- **Not tested**: the app on screen (headless only), a real model download into a picked folder, Credential Manager save/read on a real key and the Google key check (no Gemini key on the laptop), the browser links opening, the CUDA build, the desktop.
+
 # Salin 1.0.12 — Wide layout, an easier floating overlay
 
 ## What changed in 1.0.12 (Franz, 2026-12-05)

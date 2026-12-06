@@ -10,7 +10,6 @@ rfd = "0.15"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
-sha2 = "0.10"
 
 [build-dependencies]
 zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -1,8 +1,17 @@
-# Salin 1.0.12
+# Salin 1.0.13
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.13: Simple mode, guided model install, guided Gemini setup
+
+- **Salin Setup** asks only where to install Salin (a suggested folder is filled in) and no longer downloads the speech model, so it finishes quickly.
+- **Simple mode** is the page Salin opens on: **Start**, the captions, the overlay's main switches (on/off, lock, hide its buttons, **Keep the box the same size**, text size), Translate, **Install model** and **Full app**. Every part explains itself when pointed at. Simple mode always uses Whisper.
+- **Install model** asks whether to install Whisper automatically, then which folder to keep it in (`models` in Salin's folder is suggested; any folder can be picked). All of Salin's models then use that folder.
+- **Open the full app** switches to the full app for good; **Live > App > Back to Simple mode** goes back.
+- **Set up Gemini** (full app): a step-by-step popup. A Google account is needed (with a link to make one), **Open Google AI Studio** opens the key page, clicking an empty box pastes the copied key, and Salin checks the key with Google. The key is saved in Windows Credential Manager, not in `settings.json`; **Change key** and **Remove key** are under Engine.
+- **Keep the box the same size** (overlay, full app and Simple mode): the overlay never grows; with a background, the box fills the whole overlay all the time.
 
 ## 1.0.12: Wide layout, an easier floating overlay
 

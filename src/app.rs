@@ -26,6 +26,11 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+// [Claude] 1.0.13 (Franz): Simple mode (the first page Salin opens on) and
+// the guided Gemini setup.
+mod gemini_setup;
+mod simple;
+
 const DETECTION_LABEL: &str = "Detected from the speech; re-checked every 30 s";
 
 /// [Claude] 1.0.3: the narrowest a column of settings gets; wider panels
@@ -123,6 +128,15 @@ pub struct SalinApp {
     layout: tabs::PageLayout,
     live_split: f32,
     media_split: f32,
+    /// [Claude] 1.0.13 (Franz): false shows Simple mode (saved); true after
+    /// "Open the full app".
+    full_app: bool,
+    /// [Claude] 1.0.13: <Salin's folder>\models, the suggested models folder.
+    default_model_dir: PathBuf,
+    /// [Claude] 1.0.13: Simple mode's Install model popup, while open.
+    model_setup: Option<simple::ModelSetup>,
+    /// [Claude] 1.0.13 (Franz): the Gemini setup popup, while open.
+    gemini_setup: Option<gemini_setup::GeminiSetup>,
 }
 
 impl SalinApp {
@@ -138,7 +152,9 @@ impl SalinApp {
                 (Settings::default(), Some(format!("Settings could not be loaded, so the defaults are used: {error}.{kept}")))
             }
         };
-        let model_dir = data_dir.join("models");
+        // [Claude] 1.0.13: the models folder picked in Install model, if any.
+        let default_model_dir = data_dir.join("models");
+        let model_dir = saved.model_folder.clone().unwrap_or_else(|| default_model_dir.clone());
         let whisper_model = saved.whisper_model;
         let model_ready = whisper_model.is_ready(&model_dir);
         let voice_store_path = voiceid::store_path(&data_dir);
@@ -170,6 +186,7 @@ impl SalinApp {
         let music_switch = saved.music;
         let minimize_to_tray = saved.minimize_to_tray;
         let developer_mode = saved.developer_mode;
+        let full_app = saved.full_app;
         let saved_layout = (saved.layout, saved.live_split, saved.media_split);
         // [Claude] 1.0.11: Race is a developer tool; outside developer mode
         // a saved Race becomes Automatic.
@@ -261,7 +278,23 @@ impl SalinApp {
             layout: saved_layout.0,
             live_split: saved_layout.1,
             media_split: saved_layout.2,
+            full_app,
+            default_model_dir,
+            model_setup: None,
+            gemini_setup: None,
         }
+    }
+
+    /// [Claude] 1.0.13: every model is looked for in `dir` from now on.
+    fn set_model_dir(&mut self, dir: PathBuf) {
+        if dir == self.model_dir {
+            return;
+        }
+        self.voice_model_path = dir.join(model::VOICEPRINT.file);
+        self.voice_model_ready = model::file_is_ready(&model::VOICEPRINT, &self.voice_model_path);
+        self.voice_page.set_model_path(self.voice_model_path.clone());
+        self.model_ready = self.whisper_model.is_ready(&dir);
+        self.model_dir = dir;
     }
 
     fn poll_events(&mut self) {
@@ -453,7 +486,9 @@ impl SalinApp {
             match gemini::api_key() {
                 Some(key) => Some(key),
                 None => {
-                    self.last_error = Some(format!("Gemini needs an API key: set the {} environment variable for your Windows account, then restart Salin.", gemini::KEY_VARIABLE));
+                    // [Claude] 1.0.13 (Franz): walk the person through getting a key.
+                    self.status = "Gemini needs a key: follow the steps in Set up Gemini".to_owned();
+                    self.gemini_setup = Some(gemini_setup::GeminiSetup::new(false));
                     return;
                 }
             }
@@ -594,6 +629,10 @@ impl SalinApp {
     /// [Claude] 1.0.11: the engine Start runs: Automatic settled from the
     /// race results (events::automatic), and Race only in developer mode.
     fn active_engine(&self) -> EngineChoice {
+        // [Claude] 1.0.13 (Franz): Simple mode always uses Whisper.
+        if !self.full_app {
+            return EngineChoice::Whisper;
+        }
         match self.engine {
             EngineChoice::Auto => self.automatic_engine(),
             EngineChoice::Race if !self.developer_mode => self.automatic_engine(),
@@ -749,7 +788,7 @@ impl SalinApp {
     /// other half filling the window) pauses its player. The window is never
     /// resized for a tab.
     fn pause_hidden_media(&mut self) {
-        let shown = self.tab == MainTab::Media;
+        let shown = self.full_app && self.tab == MainTab::Media;
         if self.media_was_shown && !shown && !self.voice_page.player.is_paused() {
             if let Err(error) = self.voice_page.player.pause() {
                 self.warning = Some(format!("The VoiceID player could not be paused: {error}"));
@@ -834,16 +873,20 @@ impl SalinApp {
             .frame(egui::Frame::none().fill(theme::grip_fill()).inner_margin(egui::Margin::symmetric(10.0, 6.0)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Salin").font(FontId::proportional(17.0)).strong());
-                    ui.label(RichText::new(env!("CARGO_PKG_VERSION")).size(10.0).color(theme::muted()));
+                    // [Claude] 1.0.13 (Franz): every part of Simple mode, the top bar too, says what it is when pointed at.
+                    ui.label(RichText::new("Salin").font(FontId::proportional(17.0)).strong()).on_hover_text("Salin: live English subtitles for anything your PC plays.");
+                    ui.label(RichText::new(env!("CARGO_PKG_VERSION")).size(10.0).color(theme::muted())).on_hover_text("The version of Salin you are running.");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(format!("{}%", (self.audio_level * 100.0).round() as u32)).monospace().size(10.0).color(theme::muted()));
+                        let level_tip = "How loud the PC's sound is right now. It moves while something plays.";
+                        ui.label(RichText::new(format!("{}%", (self.audio_level * 100.0).round() as u32)).monospace().size(10.0).color(theme::muted())).on_hover_text(level_tip);
                         let width = (self.audio_level * 62.0).clamp(2.0, 62.0);
-                        let (rect, _) = ui.allocate_exact_size(Vec2::new(64.0, 6.0), egui::Sense::hover());
+                        let (rect, level) = ui.allocate_exact_size(Vec2::new(64.0, 6.0), egui::Sense::hover());
+                        level.on_hover_text(level_tip);
                         ui.painter().rect_filled(rect, 0.0, theme::field_fill());
                         let level_rect = egui::Rect::from_min_size(rect.min, Vec2::new(width, rect.height()));
                         ui.painter().rect_filled(level_rect, 0.0, theme::accent());
-                        ui.label(RichText::new(if self.running { "LIVE" } else { "LOCAL" }).size(10.0).strong().color(theme::muted()));
+                        ui.label(RichText::new(if self.running { "LIVE" } else { "LOCAL" }).size(10.0).strong().color(theme::muted()))
+                            .on_hover_text(if self.running { "LIVE: Salin is listening to the PC's sound and writing subtitles." } else { "Salin is not listening. Press Start to begin." });
                     });
                 });
                 let status_color = if self.last_error.is_some() {
@@ -853,14 +896,14 @@ impl SalinApp {
                 } else {
                     theme::muted()
                 };
-                ui.label(RichText::new(&self.status).size(11.0).color(status_color));
+                ui.label(RichText::new(&self.status).size(11.0).color(status_color)).on_hover_text("What Salin is doing now.");
                 if self.running {
                     let (text, color) = match self.speed_ratio {
                         Some(ratio) if ratio > 1.0 => (format!("{} · {:.1}× real time — too slow", self.backend, ratio), Color32::from_rgb(225, 170, 102)),
                         Some(ratio) => (format!("{} · {:.1}× real time", self.backend, ratio), theme::muted()),
                         None => (self.backend.clone(), theme::muted()),
                     };
-                    ui.label(RichText::new(text).size(10.0).color(color));
+                    ui.label(RichText::new(text).size(10.0).color(color)).on_hover_text("What runs the speech model, and how fast: 0.5× means one second of speech takes half a second. Above 1.0× this PC can't keep up.");
                 }
                 // [Claude] 1.0.6: Music mode, and the song if it is known.
                 if let Some((song, known)) = &self.music_now {
@@ -1012,10 +1055,13 @@ impl SalinApp {
         let inner = egui::Rect::from_min_max(rect.min + Vec2::new(12.0, 8.0), rect.max - Vec2::new(0.0, 8.0));
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner).id_salt("salin_captions"), |ui| {
             ui.horizontal(|ui| {
-                controls::section_title(ui, "Captions");
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new("Copy, TXT and SRT at the bottom save them").size(10.0).color(theme::muted()));
-                });
+                ui.label(RichText::new("Captions").size(11.0).strong().color(theme::muted()))
+                    .on_hover_text("Every English line Salin writes, newest at the bottom. Turn on the floating overlay to see them over other windows instead.");
+                if self.full_app {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new("Copy, TXT and SRT at the bottom save them").size(10.0).color(theme::muted()));
+                    });
+                }
             });
             let room = ui.available_size();
             let size = Vec2::new((room.x - 16.0).max(40.0), (room.y - 16.0).max(40.0));
@@ -1032,13 +1078,16 @@ impl SalinApp {
     /// The transcript at the top of Live while the overlay is off; a line
     /// saying where the subtitles are while it is on.
     fn transcript_box(&mut self, ui: &mut egui::Ui) {
-        controls::section_title(ui, "Transcript");
+        ui.label(RichText::new(if self.full_app { "Transcript" } else { "Captions" }).size(11.0).strong().color(theme::muted()))
+            .on_hover_text("Every English line Salin writes, newest at the bottom.");
         if self.overlay_enabled() {
-            ui.label(RichText::new(format!(
-                "Subtitles show in the overlay over your screen (turn it off under Subtitle overlay to read them here). {} line{} so far; Copy, TXT and SRT below export them.",
-                self.entries.len(),
-                if self.entries.len() == 1 { "" } else { "s" }
-            )).size(10.0).color(theme::muted()));
+            let lines = format!("{} line{} so far", self.entries.len(), if self.entries.len() == 1 { "" } else { "s" });
+            let text = if self.full_app {
+                format!("Subtitles show in the overlay over your screen (turn it off under Subtitle overlay to read them here). {lines}; Copy, TXT and SRT below export them.")
+            } else {
+                format!("Subtitles show in the floating overlay over your screen. Turn off \"Show subtitles over other windows\" to read them here. {lines}.")
+            };
+            ui.label(RichText::new(text).size(10.0).color(theme::muted())).on_hover_text("Where the subtitles are showing.");
             return;
         }
         let width = ui.available_width();
@@ -1195,6 +1244,9 @@ impl SalinApp {
                     // [Claude] 1.0.12 (Franz): the controls stay out of sight until hovered.
                     ui.checkbox(&mut s.hide_controls, "Hide the controls until I hover")
                         .on_hover_text("The bar, its buttons and the edges are invisible until the mouse is over the overlay; only the subtitles show.");
+                    // [Claude] 1.0.13 (Franz): a box that stays one size.
+                    ui.checkbox(&mut s.fixed_size, "Keep the box the same size")
+                        .on_hover_text("The overlay stays the size you gave it instead of growing for long lines; the oldest line goes first when they don't fit. With a background, the box fills the whole overlay, with or without text.");
                     ui.checkbox(&mut s.show_live_line, "Show the line being spoken");
                     ui.label(RichText::new("Unlocked: drag the bar along its top to move it (double-click it to put the overlay back at the bottom centre), drag any edge or corner to resize it. The bar's buttons: A− and A+ change the text size, the lock locks it, × hides it. Locked, every click passes through; hover over the overlay and click its lock to unlock it. The text keeps its size; the overlay grows when it needs more room.").size(10.0).color(theme::muted()));
                     controls::slider_percent(ui, &mut s.opacity, "Opacity", "Fades the whole overlay.", d.opacity);
@@ -1270,23 +1322,30 @@ impl SalinApp {
         if self.developer_mode {
             engines.push((EngineChoice::Race, "Race: both side by side".to_owned()));
         }
+        let before = self.engine;
         ui.add_enabled_ui(!self.running && !self.starting, |ui| {
-            controls::dropdown_row(ui, "salin_engine", "Engine", "Automatic picks the faster engine for this PC (from the Whisper vs Gemini race). Whisper runs on this PC. Gemini sends the PC's audio to Google and needs an API key.", &mut self.engine, &engines);
+            controls::dropdown_row(ui, "salin_engine", "Engine", "Automatic picks the faster engine for this PC (from the Whisper vs Gemini race). Whisper runs on this PC. Gemini sends the PC's audio to Google and needs a key from Google (Set up Gemini walks you through it).", &mut self.engine, &engines);
         });
+        // [Claude] 1.0.13 (Franz): picking Gemini without a key opens the setup.
+        if self.engine != before && self.engine == EngineChoice::Gemini && gemini::api_key().is_none() {
+            self.engine = before;
+            self.gemini_setup = Some(gemini_setup::GeminiSetup::new(true));
+        }
         let active = self.active_engine();
         if self.engine == EngineChoice::Auto {
             let why = match (active, cfg!(feature = "cuda")) {
                 (EngineChoice::Whisper, true) => "Automatic uses Whisper: this Salin runs Whisper on an NVIDIA card, where it showed the same words 1.4–1.9 s sooner than Gemini in the race.",
-                (EngineChoice::Whisper, false) => "Automatic uses Whisper: no Gemini API key is set. Without an NVIDIA card Whisper is slow here (about 20 s a line on a laptop processor); set GEMINI_API_KEY and restart Salin to use Gemini (about 1 s).",
+                (EngineChoice::Whisper, false) => "Automatic uses Whisper: no Gemini key is set up. Without an NVIDIA card Whisper is slow here (about 20 s a line on a laptop processor); press Set up Gemini below to use Gemini (about 1 s).",
                 (_, true) => "Automatic uses Gemini until the Whisper model is installed (with an NVIDIA card Whisper is faster).",
                 _ => "Automatic uses Gemini: without an NVIDIA card it showed words about 1 s after the speech; Whisper on the processor took about 20 s a line.",
             };
             ui.label(RichText::new(why).size(10.0).color(theme::muted()));
         }
         if active != EngineChoice::Whisper {
-            let key = if gemini::api_key().is_some() { "API key found." } else { "No API key: set GEMINI_API_KEY for your Windows account and restart Salin." };
-            ui.label(RichText::new(format!("Cloud: while it runs, the PC's audio is sent to Google. {key}")).size(10.0).color(Color32::from_rgb(230, 170, 60)));
+            ui.label(RichText::new("Cloud: while it runs, the PC's audio is sent to Google.").size(10.0).color(Color32::from_rgb(230, 170, 60)));
         }
+        // [Claude] 1.0.13 (Franz): the key is set up from here, step by step.
+        self.gemini_key_row(ui);
         // [Claude] 1.0.5: the model list.
         let mut choice = self.whisper_model;
         let choices: Vec<(model::WhisperModel, String)> = model::WhisperModel::ALL.iter().map(|m| (*m, m.choice_label())).collect();
@@ -1316,7 +1375,7 @@ impl SalinApp {
                 });
             });
         };
-        let mut kinds = vec![0, 1, 4, 2];
+        let mut kinds = vec![0, 1, 4, 5, 2];
         if self.developer_mode {
             kinds.push(3);
         }
@@ -1327,6 +1386,14 @@ impl SalinApp {
                 let backend = if self.running || self.starting { self.backend.clone() } else { "Auto".to_owned() };
                 row(ui, "Device", &backend);
                 row(ui, "Whisper model", if self.model_ready { "Installed" } else { "Not installed" });
+                // [Claude] 1.0.13: the folder picked in Simple mode's Install model.
+                ui.horizontal(|ui| {
+                    ui.label("Models folder");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(self.model_dir.display().to_string()).color(theme::muted())).truncate())
+                            .on_hover_text(format!("Every model Salin downloads is kept in this folder:\n{}", self.model_dir.display()));
+                    });
+                });
                 row(ui, "VoiceID model", if self.voice_model_ready { "Installed (runs on the CPU)" } else { "Not installed" });
                 // [Claude] 1.0.1: Find speakers and voice isolation models.
                 row(ui, "Speaker finding", if self.voice_page.finder.segmentation_ready() { "Installed (runs on the CPU)" } else { "Not installed (Media > Speakers)" });
@@ -1365,6 +1432,14 @@ impl SalinApp {
                     "Wide needs a window at least {} px wide; in a narrower one each page is one column. Drag the line between the panels to resize them; ↺ at its top, or a double-click on it, puts it back. While the floating overlay is on, the subtitles show there and Live's settings fill the page.",
                     tabs::WIDE_MIN_WIDTH as u32
                 )).size(10.0).color(theme::muted()));
+            }
+            5 => {
+                // [Claude] 1.0.13 (Franz): back to the simple page.
+                controls::section_title(ui, "Simple mode");
+                if ui.button("Back to Simple mode").on_hover_text("Shows the one simple page again: Start, the captions, the overlay and Translate. Salin opens on it until you press Open the full app.").clicked() {
+                    self.full_app = false;
+                }
+                ui.label(RichText::new("One page with only what live subtitles need. Simple mode always uses Whisper.").size(10.0).color(theme::muted()));
             }
             _ => self.race_section(ui),
         });
@@ -1447,6 +1522,8 @@ impl SalinApp {
             layout: self.layout,
             live_split: self.live_split,
             media_split: self.media_split,
+            full_app: self.full_app,
+            model_folder: (self.model_dir != self.default_model_dir).then(|| self.model_dir.clone()),
         }
     }
 
@@ -1542,8 +1619,13 @@ impl eframe::App for SalinApp {
         self.poll_events();
         self.join_finished_workers();
         self.tray_frame(ctx, frame);
+        if let Some(problem) = crate::gemini_key::take_load_problem() {
+            self.warning = Some(problem);
+        }
         self.show_top_bar(ctx);
-        self.show_bottom_bar(ctx);
+        if self.full_app {
+            self.show_bottom_bar(ctx);
+        }
         // [Claude] 1.0.3: the VoiceID work and keys run whichever tabs show.
         let media = self.tab == MainTab::Media;
         let keys = voiceid_page::Keys { media, people: media && self.media_view == MediaView::People };
@@ -1554,7 +1636,13 @@ impl eframe::App for SalinApp {
         if self.songs.busy() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        self.show_main(ctx);
+        // [Claude] 1.0.13 (Franz): Simple mode until Open the full app.
+        if self.full_app {
+            self.show_main(ctx);
+        } else {
+            self.show_simple(ctx);
+        }
+        self.popups(ctx);
         if std::mem::take(&mut self.voice_page.show_speakers) {
             self.media_view = MediaView::Speakers;
         }
@@ -1674,6 +1762,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("salin-app-test-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("models")).unwrap();
         let mut app = SalinApp::new(dir.clone());
+        // [Claude] 1.0.13: these are the full app's pages.
+        app.full_app = true;
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let mut time = 0.0;
@@ -1712,6 +1802,88 @@ mod tests {
         assert_ne!(app.active_engine(), EngineChoice::Race);
         app.developer_mode = true;
         assert_eq!(app.active_engine(), EngineChoice::Race);
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// [Claude] 1.0.13: Simple mode (the default for a new settings file),
+    /// with the overlay on and off, in both layouts, and every step of the
+    /// Install model and Set up Gemini popups. Nothing panics and nothing is
+    /// wider than the window. Simple mode always runs Whisper.
+    #[test]
+    fn simple_mode_and_popups_draw_headless() {
+        let dir = std::env::temp_dir().join(format!("salin-simple-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("models")).unwrap();
+        let mut app = SalinApp::new(dir.clone());
+        assert!(!app.full_app, "a new install opens in Simple mode");
+        app.engine = EngineChoice::Gemini;
+        assert_eq!(app.active_engine(), EngineChoice::Whisper, "Simple mode always uses Whisper");
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut time = 0.0;
+        let mut draw = |app: &mut SalinApp, size: Vec2| {
+            for frame in 0..3 {
+                time += 0.05;
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(time), ..Default::default() };
+                let _ = ctx.run(input, |ctx| {
+                    app.show_top_bar(ctx);
+                    if app.full_app {
+                        app.show_bottom_bar(ctx);
+                        app.show_main(ctx);
+                    } else {
+                        app.show_simple(ctx);
+                    }
+                    app.popups(ctx);
+                });
+                let used = ctx.used_rect();
+                if frame > 0 && used.right().is_finite() {
+                    assert!(used.right() <= size.x + 1.0, "simple mode at {size:?} reaches {}", used.right());
+                }
+            }
+        };
+        let sizes = [Vec2::new(1280.0, 800.0), Vec2::new(760.0, 480.0)];
+        for layout in [tabs::PageLayout::Wide, tabs::PageLayout::Narrow] {
+            app.layout = layout;
+            for overlay_on in [false, true] {
+                if let Ok(mut overlay) = app.overlay.lock() {
+                    overlay.settings.enabled = overlay_on;
+                }
+                for size in sizes {
+                    draw(&mut app, size);
+                }
+            }
+        }
+        for step in [simple::ModelStep::Ask, simple::ModelStep::Folder] {
+            let mut setup = simple::ModelSetup::new(&app.model_dir);
+            setup.step = step;
+            setup.problem = Some("A problem shown under the folder.".to_owned());
+            app.model_setup = Some(setup);
+            for size in sizes {
+                draw(&mut app, size);
+            }
+            assert!(app.model_setup.is_some(), "the popup stays open until a button is pressed");
+        }
+        app.model_setup = None;
+        app.full_app = true;
+        for step in 0..4 {
+            for result in [None, Some(Ok("The key works.".to_owned())), Some(Err("Google says this key is not valid.".to_owned()))] {
+                let mut setup = gemini_setup::GeminiSetup::new(true);
+                setup.step = step;
+                setup.key = if step >= 2 { "AIzaSyD-abcdefghijklmnopqrstuvwxyz_0123".to_owned() } else { String::new() };
+                setup.result = result;
+                app.gemini_setup = Some(setup);
+                for size in sizes {
+                    draw(&mut app, size);
+                }
+            }
+        }
+        // Settings remember the mode and a picked models folder.
+        app.model_dir = dir.join("elsewhere");
+        let saved = app.current_settings();
+        assert!(saved.full_app);
+        assert_eq!(saved.model_folder, Some(dir.join("elsewhere")));
+        app.model_dir = app.default_model_dir.clone();
+        assert_eq!(app.current_settings().model_folder, None, "the suggested folder is not written out");
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }

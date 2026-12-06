@@ -6,10 +6,11 @@ What Setup does (one choice: the install folder):
 
 - Writes Salin's program files.
 - Installs Microsoft's Visual C++ runtime when the PC lacks it.
-- Downloads the Whisper Medium speech model and the speech detector into `<folder>\models` and checks them (SHA-256).
 - Makes Start menu and desktop shortcuts and remembers the folder for next time.
 
 Running it again updates the program and keeps settings, VoiceID cards and models.
+
+1.0.13: Setup no longer downloads the speech model. Salin opens in Simple mode, and its **Install model** asks whether to install Whisper and which folder to put it in (suggested: `<folder>\models`).
 
 Build:
 

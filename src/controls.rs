@@ -307,7 +307,7 @@ pub fn dropdown_row<T: PartialEq + Clone>(
             ui.add_space(room - width);
         }
         let shown = choices.iter().find(|(choice, _)| choice == value).map(|(_, text)| text.clone()).unwrap_or_default();
-        egui::ComboBox::from_id_salt(id)
+        let combo = egui::ComboBox::from_id_salt(id)
             .selected_text(shown)
             .width(width)
             .truncate()
@@ -322,6 +322,10 @@ pub fn dropdown_row<T: PartialEq + Clone>(
                     }
                 });
             });
+        // [Claude] 1.0.13 (Franz): the dropdown itself explains itself too.
+        if !help.is_empty() {
+            combo.response.on_hover_text(help);
+        }
     });
     changed
 }

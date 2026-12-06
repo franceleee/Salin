@@ -198,6 +198,19 @@ impl VoiceIdPage {
         }
     }
 
+    /// [Claude] 1.0.13: the models folder was changed (Simple mode's Install
+    /// model): the voiceprint model is looked for at this path from now on.
+    pub fn set_model_path(&mut self, model_path: PathBuf) {
+        if model_path == self.model_path {
+            return;
+        }
+        if let Ok(mut model) = self.model.lock() {
+            *model = None;
+        }
+        self.finder.set_models_dir(model_path.clone());
+        self.model_path = model_path;
+    }
+
     fn note(&mut self, text: impl Into<String>) {
         self.message = Some((text.into(), theme::muted()));
     }

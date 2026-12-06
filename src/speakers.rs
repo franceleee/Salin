@@ -380,6 +380,17 @@ impl SpeakerFinder {
         }
     }
 
+    /// [Claude] 1.0.13: the models folder was changed (Simple mode's Install
+    /// model). Models loaded from the old folder are let go.
+    pub fn set_models_dir(&mut self, voiceprint_path: PathBuf) {
+        if let Some(dir) = voiceprint_path.parent() {
+            self.models_dir = dir.to_path_buf();
+        }
+        self.voiceprint_path = voiceprint_path;
+        self.segmenter = Arc::new(Mutex::new(None));
+        self.isolator = Arc::new(Mutex::new(None));
+    }
+
     pub fn segmentation_ready(&self) -> bool {
         model::file_is_ready(&model::SEGMENTATION, &self.models_dir.join(model::SEGMENTATION.file))
     }

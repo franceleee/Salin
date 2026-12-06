@@ -7,7 +7,8 @@
 //! (outputTranscription), which becomes Salin's lines. Unlike Whisper, the
 //! audio leaves this PC.
 //!
-//! The API key is read from the GEMINI_API_KEY environment variable; it is
+//! [Claude] 1.0.13: the key is the one saved by the Gemini setup
+//! (gemini_key.rs), else the GEMINI_API_KEY environment variable; it is
 //! never written to settings, logs or messages.
 
 use crate::events::{TranscriptEntry, UiEvent};
@@ -34,8 +35,9 @@ const LONG_LINE: usize = 90;
 const MAX_RECONNECTS: u32 = 3;
 
 /// The key from the environment (user or system variable), if set.
+/// [Claude] 1.0.13: or the key saved by the Gemini setup (used first).
 pub fn api_key() -> Option<String> {
-    std::env::var(KEY_VARIABLE).ok().map(|k| k.trim().to_owned()).filter(|k| !k.is_empty())
+    crate::gemini_key::key()
 }
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;

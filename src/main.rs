@@ -9,6 +9,7 @@ mod dsp;
 mod engine;
 mod events;
 mod gemini;
+mod gemini_key;
 mod guide;
 mod isolation;
 mod lyrics;

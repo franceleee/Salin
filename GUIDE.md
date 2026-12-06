@@ -6,13 +6,29 @@ Salin listens to what your PC is playing and shows live English subtitles over y
 
 ## Getting started
 
-1. Open Salin. The first time, it offers to download the speech model (**Whisper Medium**, about 1.53 GB, unless you picked another in **Live > Engine > Whisper model**) and the small speech detector (about 2.3 MB). Press **Download model** and wait for it to finish. Each file is checked after download, so a broken download is never used.
-2. Press **Start** at the bottom of the window.
-3. Play any video or audio on your PC: YouTube, a streaming site, a video file, a call.
-4. English subtitles appear in the see-through overlay at the bottom of your screen, a moment after each sentence ends.
-5. Press **Stop** when you are done.
+1. Install Salin with **Salin Setup** (`salin_setup.exe`). It asks only where to install Salin, with a suggested folder filled in. It doesn't download the speech model.
+2. Open Salin. It opens in **Simple mode** (see below). Press **Install model…**. Salin asks whether to install Whisper (**Whisper Medium**, about 1.53 GB, plus the small speech detector, about 2.3 MB), then which folder to keep it in, with a suggested folder (`models` inside Salin's folder) filled in. Press **Install** and wait for it to finish. Each file is checked after download, so a broken download is never used.
+3. Press **Start**.
+4. Play any video or audio on your PC: YouTube, a streaming site, a video file, a call.
+5. English subtitles appear in the see-through overlay at the bottom of your screen, a moment after each sentence ends.
+6. Press **Stop** when you are done.
 
 The top bar shows whether Salin is listening (**LIVE**), how loud the sound is, and how fast this PC translates (see **Speed**).
+
+## Simple mode
+
+Salin opens in Simple mode until you press **Open the full app**. It is one page with only what live subtitles need, and every part of it explains itself when you point at it:
+
+- **Install model**: shown at the top until the speech model is installed. **Install model…** asks whether to install Whisper automatically, then which folder to keep it in (the suggested folder is filled in; type another or press **Browse…**). Salin checks that it can save files there and that the drive has room, then downloads the model. Once it is installed, this part says so and shows the folder.
+- **Start**: starts and stops the live subtitles.
+- **Captions**: every English line, newest at the bottom. With room (the Wide layout, a window at least 900 px wide) they sit on the left and the settings on the right. While the floating overlay is on, the subtitles show there instead.
+- **Subtitle overlay**: **Show subtitles over other windows**, **Lock it in place**, **Hide its buttons until I point at it**, **Keep the box the same size**, and **Text size**.
+- **Translate**: Automatic, Always English, or a language you pick, plus the language Salin hears.
+- **Full app**: **Open the full app** switches to the full app (Live, Media and Guide), and Salin opens in it from then on. **Live > App > Simple mode > Back to Simple mode** brings Simple mode back.
+
+Simple mode always uses **Whisper**, which runs on this PC. Gemini is set up in the full app.
+
+The speech model folder you pick is used for all of Salin's models (VoiceID, speaker finding, voice isolation too). **Live > App > Audio and models > Models folder** shows it.
 
 ## The window
 
@@ -72,8 +88,19 @@ Salin has an icon in the system tray, by the clock (it may be under the **^** ar
   - With no API key it uses Whisper. If the Whisper model isn't installed yet but a key is set, it uses Gemini.
   - The line under Engine says which one Automatic will use and why.
 - **Whisper (on this PC)**: nothing leaves the PC. Pick the model under **Whisper model** (see **Speech model**).
-- **Gemini Live Translate (cloud)**: Google's live translation. While it runs, the PC's sound is sent to Google. It needs an API key in the `GEMINI_API_KEY` environment variable for your Windows account (restart Salin after setting it). Salin never saves, logs or shows the key. Its text grows word by word and rarely rewrites itself, so the live line is steadier, but on an NVIDIA PC it is slower than Whisper. VoiceID names are not added to Gemini lines.
+- **Gemini Live Translate (cloud)**: Google's live translation. While it runs, the PC's sound is sent to Google. It needs a key from Google: picking Gemini without one opens **Set up Gemini** (below). Salin never logs or shows the whole key. Its text grows word by word and rarely rewrites itself, so the live line is steadier, but on an NVIDIA PC it is slower than Whisper. VoiceID names are not added to Gemini lines.
 - **Race** appears only in developer mode (below).
+
+### Set up Gemini
+
+Picking **Gemini** without a key, pressing **Set up Gemini…** under Engine, or pressing **Start** with Gemini and no key opens a step-by-step popup:
+
+1. **What Gemini is**: Google's live translation, which sends your PC's sound to Google while it runs. A Google account is needed. If you don't have one, **Create a Google account** opens Google's free sign-up page.
+2. **Get your key**: **Open Google AI Studio** opens Google's key page (aistudio.google.com/apikey) in your browser. Sign in with your Google account, click **Create API key** (if Google asks for a project, the one it suggests is fine), then click the copy button next to your key.
+3. **Paste your key**: click in the empty box. Salin pastes the key you copied, so you don't need Ctrl+V. If what you copied isn't a key, it says so and asks you to copy it again.
+4. **Check the key**: Salin asks Google whether the key works and says so plainly (for example "Google says this key is not valid"). A key that works is saved in **Windows Credential Manager** for your Windows account, not in `settings.json`. **Done** picks Gemini as the engine.
+
+Under Engine, **Change key…** pastes a new key and **Remove key** deletes the saved one from this PC. A `GEMINI_API_KEY` environment variable still works too; a key saved with Set up Gemini is used first. Google sets the key's limits and any charges; AI Studio shows them.
 
 ## Developer mode
 
@@ -94,6 +121,7 @@ The overlay's settings are under **Live > Subtitle overlay**.
 - **Show overlay** turns it on or off. While it is on, subtitles are shown only there.
 - **Lock**: clicks go through the overlay to the video underneath. Unlock it to move or resize it: drag the dark bar along its top to move it, and drag any edge or corner (or the grip in the bottom-right corner) to resize it. A double-click on the bar puts the overlay back at the bottom centre of its screen. Everywhere else, clicks still go through to what is underneath, so the overlay is never in the way.
 - **Buttons on the bar**, so you don't have to go back to Salin: **A−** and **A+** make the text smaller or bigger, the **lock** locks the overlay, and **×** hides it (turn it back on with **Show subtitles over other windows**).
+- **Keep the box the same size** (off at first): the overlay stays the size you gave it and never grows. When the lines don't fit, the oldest goes first. With a background (**Box per line** or **One box**), the box fills the whole overlay, whether or not a line is showing, so it never changes size.
 - **Hide the controls until I hover** (on at first): the bar, its buttons and the frame are invisible until the mouse is over the overlay, so only the subtitles show. They fade in when you point at the overlay and fade out when you move away. Turn it off to keep the bar showing while the overlay is unlocked.
 - **Unlocking from the overlay**: while it is locked, point at the overlay and a lock button appears in its top-right corner. Click it to unlock. That button is the only part of a locked overlay that takes a click.
 - **Live line** shows the sentence still being spoken, in its own colour. It only appears when the PC is fast enough.
@@ -101,7 +129,7 @@ The overlay's settings are under **Live > Subtitle overlay**.
 - **Background**: a box behind each line, one box behind all lines, or none, with its colour and opacity.
 - **Outline and shadow**: an edge around the letters and a drop shadow, each with colour and opacity.
 - **Lines**: how many lines are shown, how long each stays, and the gap between them.
-- The text always keeps the size you set. When the lines need more room than the overlay has, the overlay grows: downwards when it is near the top of the screen, upwards when it is near the bottom, and both ways when it is in the middle. It goes back to the size you gave it once the room is no longer needed. It never grows past the edge of the screen; if even that is not enough, the oldest lines are left out.
+- The text always keeps the size you set. Unless **Keep the box the same size** is on, when the lines need more room than the overlay has, the overlay grows: downwards when it is near the top of the screen, upwards when it is near the bottom, and both ways when it is in the middle. It goes back to the size you gave it once the room is no longer needed. It never grows past the edge of the screen; if even that is not enough, the oldest lines are left out.
 - Every slider has ‹ › step arrows, a number box (click it, then use the mouse wheel) and ↺ to go back to the default.
 
 ## Transcript and exports
@@ -327,7 +355,7 @@ On an NVIDIA graphics card, finished lines are worked out with beam search (Whis
 
 Salin's settings are on the **Live** page; there is no separate Settings tab. **App > Audio and models** shows the audio source (the PC's whole sound output), whether the engine runs on the graphics card (CUDA) or the processor (CPU), and which models are installed. **App > Tray** has **Minimize to the tray** (see **Tray icon**). **App > Developer** has developer mode.
 
-Salin remembers the window's size (and whether it was maximized), the tab and Media part you were on, the layout (Wide or Narrow) and where the dividers are, the translation mode, the manual language, the engine, developer mode, every overlay option, the overlay's position and size, the VoiceID matching settings, and whether minimizing goes to the tray. A damaged settings file is copied to `settings.damaged.json` and the defaults are used; Salin says so in the window. The same goes for `voiceid.json`.
+Salin remembers the window's size (and whether it was maximized), the tab and Media part you were on, the layout (Wide or Narrow) and where the dividers are, the translation mode, the manual language, the engine, developer mode, every overlay option, the overlay's position and size, the VoiceID matching settings, whether minimizing goes to the tray, Simple mode or the full app, and the models folder you picked. A damaged settings file is copied to `settings.damaged.json` and the defaults are used; Salin says so in the window. The same goes for `voiceid.json`.
 
 ## Speed
 
@@ -340,7 +368,7 @@ Salin remembers the window's size (and whether it was maximized), the tab and Me
 ## Privacy and files
 
 - With **Whisper** (and with **Automatic** when it picks Whisper), no cloud service is used. With **Gemini**, the PC's sound is sent to Google while Salin runs; the Engine section says so in amber. The only downloads are the models, each checked before use: the speech model and speech detector, the voiceprint model, and for VoiceID's automatic features the speaker-finding model and the two voice isolation models.
-- Salin's files are in its own folder: `models` (all the models), `settings.json`, and `voiceid` (VoiceID cards).
+- Salin's files are in its own folder: `models` (all the models, unless you picked another folder in **Install model**), `settings.json`, and `voiceid` (VoiceID cards). A Gemini key saved with **Set up Gemini** is in Windows Credential Manager, under "Salin/Gemini API key".
 - Uninstalling with `Uninstall-Salin.ps1` keeps the models, settings and VoiceID cards. Add `-RemoveModel` to remove them too.
 
 ## Troubleshooting
