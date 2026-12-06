@@ -1,3 +1,16 @@
+# Salin 1.0.16 — dropdowns sit with their names
+
+## What changed in 1.0.16 (Franz, 2026-12-06)
+
+Request: dropdowns look neat, consistent and symmetrical and sit with their names; no "name: huge gap: dropdown", no dropdown stretched across the row, no long name pushing the dropdown far right. The old "dropdown at the right edge" rule is replaced.
+
+- **Branch**: 1.0.16, made from 1.0.15 (it contained all of main).
+- **`controls::dropdown_row`** (`src/controls.rs`, new `dropdown_beside_name` and `dropdown_column_pad`): every dropdown of a section starts at the same x, one gap after the longest name there (a name takes at most 40 % of the row; a longer one is cut with "…" and its full name is in the tooltip); the dropdown is as wide as its longest choice (min 70, the number box width; it is cut with "…" if room is short); only when it would end within one number box of the right edge does it stretch to that edge, otherwise it keeps its own width. The column is measured one frame late. Sliders, number boxes and reset buttons are unchanged. Used by every dropdown row (Live, Settings, Simple mode, Media > Speakers, VoiceID).
+- Checked and left alone: the right_to_left layouts in `app.rs` hold only text labels and buttons, no dropdowns. The VoiceID "Add the marked part to" picker (`voiceid_page.rs`) is a lone selector already next to its name at a fixed width.
+- **Version**: Cargo.toml 1.0.16 (sync_version.ps1).
+
+Validation (laptop, 2026-12-06): `cargo test --release`: 102 passed, 0 failed, 13 ignored. Not tested: the dropdowns on screen (headless only, nothing opened on screen).
+
 # Salin 1.0.15 — new icon, Gemini in Simple mode, Log in or Create a Google account
 
 ## What changed in 1.0.15 (Franz, 2026-12-06)

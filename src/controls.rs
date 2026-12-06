@@ -278,8 +278,84 @@ pub fn dropdown_icon(ui: &egui::Ui, rect: Rect, visuals: &egui::style::WidgetVis
     ));
 }
 
-/// Label on the left, a dropdown as wide as its longest choice on the right edge
-/// (Bakal's dropdown_at_right_edge). Returns true when the choice changed.
+/// Fraction of a row a dropdown's name may take before the dropdown column stops moving right.
+const DROPDOWN_NAME_CAP: f32 = 0.4;
+
+/// [Claude] 1.0.16 (Franz, 2026-12-06): a dropdown sits right after its name, never stranded
+/// at the far edge (this replaces the old "dropdown at the right edge" rule). The goal is
+/// neat, consistent, symmetrical:
+/// 1. every dropdown in a section starts at the same x, one gap after the longest name there
+///    (`DROPDOWN_NAME_CAP` of the row at most; a longer name is cut with "…", the full name
+///    is in the tooltip), so they form a straight column;
+/// 2. it is as wide as its longest choice (min `ROW_BOX_WIDTH`, max the room left), so its
+///    list is not panel-wide;
+/// 3. only when it would then end within one number box (`ROW_BOX_WIDTH`) of the right edge
+///    does it stretch to that edge, lining up with the boxes and sliders; otherwise it keeps
+///    its own width.
+/// Draws the name, moves to the column, and returns the width for the ComboBox. The column is
+/// measured one frame late (the widest name of the previous frame), so the first frame may
+/// repaint once.
+fn dropdown_beside_name<'a>(ui: &mut egui::Ui, label: &str, help: &str, choices: impl IntoIterator<Item = &'a str>) -> f32 {
+    let row = ui.max_rect();
+    let font_id = egui::TextStyle::Body.resolve(ui.style());
+    let color = ui.visuals().text_color();
+    let full = ui.fonts(|fonts| fonts.layout_no_wrap(label.to_owned(), font_id.clone(), color).size().x).ceil();
+    let name_width = full.min(row.width() * DROPDOWN_NAME_CAP);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(name_width, 18.0), egui::Sense::hover());
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font_id, color);
+    job.wrap = egui::text::TextWrapping { max_width: name_width, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    let galley = ui.painter().layout_job(job);
+    let top_left = egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(top_left, galley, color);
+    let cut = full > name_width + 0.5;
+    if cut || !help.is_empty() {
+        let tip = match (cut, help.is_empty()) {
+            (true, true) => label.to_owned(),
+            (true, false) => format!("{label}\n{help}"),
+            _ => help.to_owned(),
+        };
+        response.on_hover_text(tip);
+    }
+    let pad = dropdown_column_pad(ui, row, name_width);
+    ui.add_space(pad + 4.0);
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let widest = ui.fonts(|fonts| {
+        choices
+            .into_iter()
+            .map(|text| fonts.layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::WHITE).size().x)
+            .fold(0.0_f32, f32::max)
+    });
+    let spacing = ui.spacing();
+    let chrome = 2.0 * spacing.button_padding.x + spacing.icon_spacing + spacing.icon_width;
+    let room = ui.available_size_before_wrap().x;
+    let wanted = (widest + chrome).ceil().max(ROW_BOX_WIDTH).min(room).max(DROPDOWN_MIN_WIDTH);
+    // Rule 3: stretch to the right edge only when it would end within one number box of it.
+    if room - wanted < ROW_BOX_WIDTH {
+        room.max(DROPDOWN_MIN_WIDTH)
+    } else {
+        wanted
+    }
+}
+
+/// How far a name's dropdown moves right so every dropdown of its section lines up. Rows with
+/// the same left edge and width form one section; the widest name (up to the cap) of the last
+/// frame sets the column.
+fn dropdown_column_pad(ui: &egui::Ui, row: Rect, name_width: f32) -> f32 {
+    let id = egui::Id::new(("salin_dropdown_column", row.left().round() as i32, row.width().round() as i32));
+    let frame = ui.ctx().cumulative_pass_nr();
+    // (frame, widest so far this frame, widest of the frame before)
+    let (seen, building, shown) = ui.ctx().data_mut(|d| d.get_temp::<(u64, f32, f32)>(id)).unwrap_or((frame, 0.0, 0.0));
+    let (building, shown) = if seen == frame { (building, shown) } else { (0.0, building) };
+    let building = building.max(name_width);
+    ui.ctx().data_mut(|d| d.insert_temp(id, (frame, building, shown)));
+    if building > shown + 0.5 {
+        ui.ctx().request_repaint();
+    }
+    (shown.max(name_width) - name_width).max(0.0)
+}
+
+/// Label, then a dropdown right after it (see `dropdown_beside_name`). Returns true when the
+/// choice changed.
 pub fn dropdown_row<T: PartialEq + Clone>(
     ui: &mut egui::Ui,
     id: &str,
@@ -291,21 +367,7 @@ pub fn dropdown_row<T: PartialEq + Clone>(
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = ROW_GAP;
-        row_label(ui, label, help);
-        let font = egui::TextStyle::Button.resolve(ui.style());
-        let widest = ui.fonts(|fonts| {
-            choices
-                .iter()
-                .map(|(_, text)| fonts.layout_no_wrap(text.clone(), font.clone(), egui::Color32::WHITE).size().x)
-                .fold(0.0_f32, f32::max)
-        });
-        let spacing = ui.spacing();
-        let chrome = 2.0 * spacing.button_padding.x + spacing.icon_spacing + spacing.icon_width;
-        let room = ui.available_size_before_wrap().x;
-        let width = (widest + chrome).ceil().max(ROW_BOX_WIDTH).min(room).max(DROPDOWN_MIN_WIDTH);
-        if room - width > 0.0 {
-            ui.add_space(room - width);
-        }
+        let width = dropdown_beside_name(ui, label, help, choices.iter().map(|(_, text)| text.as_str()));
         let shown = choices.iter().find(|(choice, _)| choice == value).map(|(_, text)| text.clone()).unwrap_or_default();
         let combo = egui::ComboBox::from_id_salt(id)
             .selected_text(shown)
