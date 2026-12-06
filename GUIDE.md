@@ -1,6 +1,6 @@
 # Salin Guide
 
-Salin listens to what your PC is playing and shows live English subtitles over your screen. Everything runs on this PC: no audio or text is sent anywhere. This guide covers every part of Salin and grows as new features are added.
+Salin listens to what your PC is playing and shows live English subtitles over your screen. With Whisper, everything runs on this PC: no audio or text is sent anywhere. This guide covers every part of Salin and grows as new features are added.
 
 > Salin gives you the gist of what is being said, live. Machine translation makes mistakes, mixes up names and misses jokes and context. It is not a replacement for official captions: when the creator releases those, use them.
 
@@ -19,14 +19,15 @@ The top bar shows whether Salin is listening (**LIVE**), how loud the sound is, 
 
 Salin opens in Simple mode until you press **Open the full app**. It is one page with only what live subtitles need, and every part of it explains itself when you point at it:
 
-- **Install model**: shown at the top until the speech model is installed. **Install model…** asks whether to install Whisper automatically, then which folder to keep it in (the suggested folder is filled in; type another or press **Browse…**). Salin checks that it can save files there and that the drive has room, then downloads the model. Once it is installed, this part says so and shows the folder.
+- **Engine**: Automatic, Whisper (on this PC) or Gemini (Google's cloud), the same choice as the full app's Engine (see **Engine**). Without an NVIDIA graphics card Whisper is slow (about 20 seconds a line on a laptop processor), so **Set up Gemini…** is here too. With Gemini, **Start** works without the Whisper model.
+- **Install model**: shown near the top until the speech model is installed, when Whisper is the engine (with Gemini it moves down and says it is only needed for Whisper). **Install model…** asks whether to install Whisper automatically, then which folder to keep it in (the suggested folder is filled in; type another or press **Browse…**). Salin checks that it can save files there and that the drive has room, then downloads the model. Once it is installed, this part says so and shows the folder.
 - **Start**: starts and stops the live subtitles.
 - **Captions**: every English line, newest at the bottom. With room (the Wide layout, a window at least 900 px wide) they sit on the left and the settings on the right. While the floating overlay is on, the subtitles show there instead.
 - **Subtitle overlay**: **Show subtitles over other windows**, **Show only the line being spoken**, **Lock it in place**, **Hide its buttons until I point at it**, **Keep the box the same size**, and **Text size**.
 - **Translate**: Automatic, Always English, or a language you pick, plus the language Salin hears.
 - **Full app**: **Open the full app** switches to the full app (Live, Media and Guide), and Salin opens in it from then on. **Live > App > Simple mode > Back to Simple mode** brings Simple mode back.
 
-Simple mode always uses **Whisper**, which runs on this PC. Gemini is set up in the full app.
+Race (developer mode) is only in the full app; in Simple mode a saved Race runs Automatic.
 
 The speech model folder you pick is used for all of Salin's models (VoiceID, speaker finding, voice isolation too). **Live > App > Audio and models > Models folder** shows it.
 
@@ -64,7 +65,7 @@ Salin has an icon in the system tray, by the clock (it may be under the **^** ar
   - **Show full app** brings Salin's window back (maximized again if it was).
   - Click anywhere else, or press **Esc**, to close the panel. **Space** or **Enter** flips the switch.
 - **Right-click the icon** for **Close**: it quits Salin completely, the window, the overlay, the panel and the icon, the same as the window's **×**. Settings are saved first.
-- The icon is gold while live translation is on and grey while it is off; hovering over it says which.
+- The icon (Salin's sound bars) is in colour while live translation is on and grey while it is off; hovering over it says which.
 - **Live > App > Tray > Minimize to the tray**: turn it off to keep Salin on the taskbar when minimized. The icon and its panel stay either way.
 - If Windows doesn't let Salin add its icon, minimizing keeps Salin on the taskbar, and the window says so.
 
@@ -88,15 +89,15 @@ Salin has an icon in the system tray, by the clock (it may be under the **^** ar
   - With no API key it uses Whisper. If the Whisper model isn't installed yet but a key is set, it uses Gemini.
   - The line under Engine says which one Automatic will use and why.
 - **Whisper (on this PC)**: nothing leaves the PC. Pick the model under **Whisper model** (see **Speech model**).
-- **Gemini Live Translate (cloud)**: Google's live translation. While it runs, the PC's sound is sent to Google. It needs a key from Google: picking Gemini without one opens **Set up Gemini** (below). Salin never logs or shows the whole key. Its text grows word by word and rarely rewrites itself, so the live line is steadier, but on an NVIDIA PC it is slower than Whisper. VoiceID names are not added to Gemini lines.
+- **Gemini Live Translate (cloud)**: Google's live translation. While it runs, the PC's sound is sent to Google. It needs a key from Google: picking Gemini without one opens **Set up Gemini** (below). Simple mode has the same Engine choice. Salin never logs or shows the whole key. Its text grows word by word and rarely rewrites itself, so the live line is steadier, but on an NVIDIA PC it is slower than Whisper. VoiceID names are not added to Gemini lines.
 - **Race** appears only in developer mode (below).
 
 ### Set up Gemini
 
 Picking **Gemini** without a key, pressing **Set up Gemini…** under Engine, or pressing **Start** with Gemini and no key opens a step-by-step popup:
 
-1. **What Gemini is**: Google's live translation, which sends your PC's sound to Google while it runs. A Google account is needed. If you don't have one, **Create a Google account** opens Google's free sign-up page.
-2. **Get your key**: **Open Google AI Studio** opens Google's key page (aistudio.google.com/apikey) in your browser. Sign in with your Google account, click **Create API key** (if Google asks for a project, the one it suggests is fine), then click the copy button next to your key.
+1. **Your Google account**: what Gemini is (Google's live translation; it runs in Google's cloud, so the sound Salin translates is sent to Google while it runs), then **Do you have a Google account?** **Log in to my Google account** opens Google's sign-in page; **Create a Google account** opens Google's free sign-up page. Either way, once you are in, Google goes on to the page where the key is made (Google AI Studio, aistudio.google.com/apikey), and the popup moves to the next step.
+2. **Get your key**: in your browser, log in or finish making your account, click **Create API key** (if Google asks for a project, the one it suggests is fine), then click the copy button next to your key. **Open the key page again** opens the key page if it was closed.
 3. **Paste your key**: click in the empty box. Salin pastes the key you copied, so you don't need Ctrl+V. If what you copied isn't a key, it says so and asks you to copy it again.
 4. **Check the key**: Salin asks Google whether the key works and says so plainly (for example "Google says this key is not valid"). A key that works is saved in **Windows Credential Manager** for your Windows account, not in `settings.json`. **Done** picks Gemini as the engine.
 
@@ -368,7 +369,7 @@ Salin remembers the window's size (and whether it was maximized), the tab and Me
 
 ## Privacy and files
 
-- With **Whisper** (and with **Automatic** when it picks Whisper), no cloud service is used. With **Gemini**, the PC's sound is sent to Google while Salin runs; the Engine section says so in amber. The only downloads are the models, each checked before use: the speech model and speech detector, the voiceprint model, and for VoiceID's automatic features the speaker-finding model and the two voice isolation models.
+- With **Whisper** (and with **Automatic** when it picks Whisper), no cloud service is used. With **Gemini**, the PC's sound is sent to Google while Salin runs (Set up Gemini says so once). The only downloads are the models, each checked before use: the speech model and speech detector, the voiceprint model, and for VoiceID's automatic features the speaker-finding model and the two voice isolation models.
 - Salin's files are in its own folder: `models` (all the models, unless you picked another folder in **Install model**), `settings.json`, and `voiceid` (VoiceID cards). A Gemini key saved with **Set up Gemini** is in Windows Credential Manager, under "Salin/Gemini API key".
 - Uninstalling with `Uninstall-Salin.ps1` keeps the models, settings and VoiceID cards. Add `-RemoveModel` to remove them too.
 

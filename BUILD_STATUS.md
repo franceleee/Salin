@@ -1,3 +1,21 @@
+# Salin 1.0.15 — new icon, Gemini in Simple mode, Log in or Create a Google account
+
+## What changed in 1.0.15 (Franz, 2026-12-06)
+
+Requests: the Google step of Set up Gemini says "log in to an existing account or create one", then leads to the API key URL; Franz's new icon (his "Gemini_Generated_Image_xdep…jpg", green, yellow and orange sound bars) on the desktop, and the tray icon too (in colour while translating, grey when off); Gemini in Simple mode, for PCs without an NVIDIA card; the cloud notice said once, calmly ("one warning is enough"), not repeated.
+
+- **Branch**: 1.0.15, made from 1.0.14 (it contained all of main).
+- **Icon** (`icons/salin.png` 256 px, `icons/salin.ico` 16–256 px): cut from Franz's JPG (the checkerboard was painted in; it and the faint grey line were removed by colour: alpha from how coloured a pixel is). `build.rs` puts the .ico into salin.exe with the `winresource` build dependency (as Lalim). `src/icon.rs`: `window_icon` (main.rs `with_icon`; a failure is shown as a warning in the window) and `pixels(size, lit)` for the tray: shrunk with premultiplied alpha, the strongest pixel made solid (at 16 px a bar is thinner than a pixel; Franz picked "make them solid"), grey when off. The round gold badge (`tray::icon_pixels`' drawing) is gone; a failure falls back to Windows' program icon and is reported through the tray's problem line. New dependency: `image` (png only).
+- **Set up Gemini** (`gemini_setup.rs`, `gemini_key.rs`): step 1 "Your Google account": what Gemini is, one plain sentence that it runs in Google's cloud and the sound is sent to Google (no longer amber), then "Do you have a Google account?" with **Log in to my Google account** (`LOGIN_PAGE`: accounts.google.com/ServiceLogin?continue=aistudio.google.com/apikey) and **Create a Google account** (`ACCOUNT_PAGE`: accounts.google.com/signup?continue=…apikey). Either opens the browser and moves to step 2, which has **Open the key page again**.
+- **One notice**: the amber "Cloud: while it runs…" line under Engine and the "Cloud engine in use / Local processing" line under App > Tray are removed.
+- **Simple mode** (`simple.rs`): an **Engine** part first (`engine_picker`, shared with the full app: Automatic, Whisper, Gemini, the Automatic note) and `gemini_key_row`. `active_engine` no longer forces Whisper in Simple mode; Race runs Automatic there. Install model comes first only when Whisper is the engine and its model is missing; with Gemini it says it is only needed for Whisper. The Full app note no longer lists Gemini.
+- **Version**: Cargo.toml 1.0.15 (sync_version.ps1).
+
+Validation (laptop, 2026-12-06):
+- `cargo test --release`: 102 passed, 0 failed, 13 ignored. New: icon::window_icon_is_salins_and_loads, icon::tray_icon_is_grey_when_off_and_coloured_when_on (16–64 px: corners clear, a solid bar, coloured when on, all grey when off); tray::icon_changes_with_live; Simple mode drawn headless with each engine (Automatic, Whisper, Gemini, Race) in both layouts, overlay on and off, at 1280×800 and 760×480; Simple mode runs the engine picked, Gemini starts without the Whisper model, no race in Simple mode. Three earlier test runs failed (a missing `use`; the 16 px tray icon was at most 69% solid) before Franz picked solid bars.
+- `Build-Salin.ps1` (full release, CPU, 1.0.15): built; the icon read back from target/release/salin.exe is the new one. 7 compiler warnings, all in older code (theme.rs, events.rs, app.rs start button).
+- **Not tested**: the app on screen (headless only), the tray icon on a real taskbar, the Google links in a browser (log in / sign up going on to the key page), the installer build, the CUDA build, the desktop.
+
 # Salin 1.0.14 — one colour for every line, only the line being spoken
 
 ## What changed in 1.0.14 (Franz, 2026-12-05)

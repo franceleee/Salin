@@ -1,8 +1,15 @@
-# Salin 1.0.14
+# Salin 1.0.15
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.15: new icon, Gemini in Simple mode, easier Google sign-in
+
+- **New icon**: green, yellow and orange sound bars, on salin.exe (desktop and Start menu shortcuts, taskbar pins), the window and the taskbar. The tray icon is the same picture, in colour while live translation is on and grey while it is off.
+- **Simple mode has Engine**: Automatic, Whisper or Gemini, with **Set up Gemini…**. PCs without an NVIDIA card can use Gemini (about 1 s a line) without opening the full app; with Gemini, Start works without the Whisper model.
+- **Set up Gemini** asks "Do you have a Google account?": **Log in to my Google account** or **Create a Google account**. Either way Google then goes on to the page where the key is made.
+- That first step is the one place that says Gemini runs in Google's cloud; the standing amber line under Engine is gone.
 
 ## 1.0.14: one colour for every line, only the line being spoken
 

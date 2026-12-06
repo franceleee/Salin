@@ -35,9 +35,14 @@ pub fn pixels(size: u32, lit: bool) -> Result<Vec<u8>, String> {
         Rgba([r * a, g * a, b * a, a])
     });
     let small = image::imageops::resize(&premultiplied, size, size, FilterType::Triangle);
+    // At tray sizes a bar is thinner than a pixel and comes out see-through;
+    // Franz (1.0.15): make the strongest pixel solid so the bars look crisp.
+    let strongest = small.pixels().map(|p| p.0[3]).fold(0.0_f32, f32::max);
+    let boost = if strongest > 0.0 { 1.0 / strongest } else { 1.0 };
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for pixel in small.pixels() {
         let [r, g, b, a] = pixel.0;
+        let shown = (a * boost).min(1.0);
         let mut rgb = if a > 0.0 { [r / a, g / a, b / a] } else { [0.0; 3] };
         if !lit {
             let grey = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
@@ -46,7 +51,7 @@ pub fn pixels(size: u32, lit: bool) -> Result<Vec<u8>, String> {
         for c in rgb {
             out.push((c.clamp(0.0, 1.0) * 255.0).round() as u8);
         }
-        out.push((a.clamp(0.0, 1.0) * 255.0).round() as u8);
+        out.push((shown.clamp(0.0, 1.0) * 255.0).round() as u8);
     }
     Ok(out)
 }
@@ -70,7 +75,6 @@ mod tests {
             // Corners see-through (the bars have a margin round them).
             assert_eq!(on[3], 0);
             let strongest = on.chunks_exact(4).map(|p| p[3]).max().unwrap_or(0);
-            println!("{size} px: strongest alpha {strongest}");
             assert!(strongest == 255, "some bar is solid at {size} px (strongest {strongest})");
             // On: some pixel clearly coloured. Off: every pixel grey.
             assert!(on.chunks_exact(4).any(|p| p[3] > 128 && p[0].abs_diff(p[2]) > 100));
