@@ -13,8 +13,11 @@ use std::time::Duration;
 pub const CREDENTIAL_NAME: &str = "Salin/Gemini API key";
 /// Where the key is made (Google AI Studio's API key page).
 pub const KEY_PAGE: &str = "https://aistudio.google.com/apikey";
-/// Where a Google account is made.
-pub const ACCOUNT_PAGE: &str = "https://accounts.google.com/signup";
+/// [Claude] 1.0.15 (Franz): logging in to an existing Google account; Google
+/// then goes on to the API key page.
+pub const LOGIN_PAGE: &str = "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Faistudio.google.com%2Fapikey";
+/// Making a new Google account; Google then goes on to the API key page.
+pub const ACCOUNT_PAGE: &str = "https://accounts.google.com/signup?continue=https%3A%2F%2Faistudio.google.com%2Fapikey";
 
 /// Where the key in use comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

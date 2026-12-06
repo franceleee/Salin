@@ -1,6 +1,6 @@
 [package]
 name = "salin"
-version = "1.0.14"
+version = "1.0.15"
 edition = "2024"
 description = "Local multilingual system-audio translation to English, with VoiceID speaker names"
 license = "MIT"
@@ -30,6 +30,12 @@ raw-window-handle = "0.6"
 # [Claude] gemini-test: Gemini Live Translate over its WebSocket API.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 base64 = "0.22"
+# [Claude] 1.0.15: reads icons/salin.png for the window and tray icons.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+# [Claude] 1.0.15: puts icons/salin.ico into salin.exe (build.rs).
+[build-dependencies]
+winresource = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.27.0"

@@ -2,7 +2,10 @@
 //! "Open the full app" is pressed. It has only what live subtitles need:
 //! Start, the captions, the overlay's main switches, Translate, and Install
 //! model (which asks whether to install Whisper and where). Every part says
-//! what it is when pointed at. Simple mode always uses Whisper.
+//! what it is when pointed at.
+//! [Claude] 1.0.15 (Franz): Simple mode has Engine too (Automatic, Whisper or
+//! Gemini), for PCs without an NVIDIA card; with Gemini the Whisper model
+//! isn't needed to start.
 
 use super::*;
 
@@ -139,7 +142,8 @@ impl SalinApp {
     /// Simple mode's parts, top to bottom. `captions`: the captions go in
     /// this column too (one-column page).
     fn simple_settings(&mut self, ui: &mut egui::Ui, captions: bool) {
-        let install_first = !self.model_ready;
+        self.simple_engine(ui);
+        let install_first = !self.model_ready && self.active_engine() == EngineChoice::Whisper;
         if install_first {
             self.simple_install(ui);
         }
@@ -181,12 +185,19 @@ impl SalinApp {
         });
         let hint = if self.running {
             "Listening. Play speech in any language; the English line appears a moment after each sentence."
-        } else if self.model_ready {
+        } else if self.can_start() {
             "Press Start, then play a video or audio on your PC."
         } else {
             "Install the speech model first (above), then press Start."
         };
         note(ui, hint, "What to do next.");
+    }
+
+    /// [Claude] 1.0.15 (Franz): Automatic, Whisper or Gemini, and Set up Gemini.
+    fn simple_engine(&mut self, ui: &mut egui::Ui) {
+        simple_title(ui, "Engine", "What turns the sound into English subtitles. Whisper runs on this PC; Gemini runs in Google's cloud and is much faster on PCs without an NVIDIA graphics card.");
+        self.engine_picker(ui, "salin_simple_engine", false);
+        self.gemini_key_row(ui);
     }
 
     fn simple_install(&mut self, ui: &mut egui::Ui) {
@@ -206,8 +217,12 @@ impl SalinApp {
             ui.label(RichText::new(format!("✔ {} is installed.", self.whisper_model.name()))).on_hover_text(format!("The speech model is ready. It is in:\n{}", self.model_dir.display()));
             note(ui, format!("Folder: {}", self.model_dir.display()), "Every speech model Salin uses is kept in this folder.");
         } else {
-            ui.add(egui::Label::new(format!("Salin needs its speech model, {} ({}), before it can start. It is downloaded once.", model.name, model.size_label.trim_start_matches("about "))).wrap())
-                .on_hover_text("Whisper runs on this PC, so nothing you play is uploaded.");
+            let text = if self.active_engine() == EngineChoice::Whisper {
+                format!("Salin needs its speech model, {} ({}), before it can start. It is downloaded once.", model.name, model.size_label.trim_start_matches("about "))
+            } else {
+                format!("Only needed for Whisper: {} ({}), downloaded once. Gemini doesn't need it.", model.name, model.size_label.trim_start_matches("about "))
+            };
+            ui.add(egui::Label::new(text).wrap()).on_hover_text("Whisper runs on this PC, so nothing you play is uploaded.");
             if ui.add(accent_button("Install model…")).on_hover_text("Asks whether to install Whisper and which folder to put it in, then downloads and checks it.").clicked() {
                 self.model_setup = Some(ModelSetup::new(&self.model_dir));
             }
@@ -254,7 +269,7 @@ impl SalinApp {
 
     fn simple_full_app(&mut self, ui: &mut egui::Ui) {
         simple_title(ui, "Full app", "Every setting Salin has.");
-        note(ui, "Everything else: the Gemini cloud engine, bigger Whisper models, speaker names (VoiceID), song lyrics, the video player, saving the captions as text or subtitles, every overlay option and the guide.", "What the full app adds.");
+        note(ui, "Everything else: bigger Whisper models, speaker names (VoiceID), song lyrics, the video player, saving the captions as text or subtitles, every overlay option and the guide.", "What the full app adds.");
         if ui.button("Open the full app").on_hover_text("Switches to the full app. Salin opens in the full app from now on; Live > App > Back to Simple mode brings this page back.").clicked() {
             self.full_app = true;
             self.tab = MainTab::Live;

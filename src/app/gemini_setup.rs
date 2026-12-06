@@ -3,12 +3,16 @@
 //! account is needed), getting the key from Google AI Studio, pasting it by
 //! clicking an empty box, and checking it with Google. The key is then kept
 //! in Windows Credential Manager (gemini_key.rs).
+//! [Claude] 1.0.15 (Franz): the first step asks whether the person has a
+//! Google account: Log in or Create one, and either way Google goes on to the
+//! API key page. That step is the one place that says the sound goes to
+//! Google, said once and plainly.
 
 use super::simple::popup;
 use super::*;
 use crate::gemini_key;
 
-const STEPS: [&str; 4] = ["What Gemini is", "Get your key", "Paste your key", "Check the key"];
+const STEPS: [&str; 4] = ["Your Google account", "Get your key", "Paste your key", "Check the key"];
 
 type Checked = Arc<Mutex<Option<Result<String, String>>>>;
 
@@ -71,10 +75,11 @@ enum SetupAction {
     Done,
 }
 
-fn link_button(ui: &mut egui::Ui, text: &str, url: &str, tip: &str) -> Option<String> {
+/// A button that opens a web page. Some(result of opening it) when clicked.
+fn link_button(ui: &mut egui::Ui, text: &str, url: &str, tip: &str) -> Option<Result<(), String>> {
     let button = egui::Button::new(RichText::new(text.to_owned()).strong().color(Color32::from_rgb(20, 21, 24))).fill(theme::accent()).min_size(Vec2::new(90.0, 26.0));
     if ui.add(button).on_hover_text(format!("{tip}\n{url}")).clicked() {
-        return gemini_key::open_page(url).err();
+        return Some(gemini_key::open_page(url));
     }
     None
 }
@@ -142,38 +147,45 @@ impl SalinApp {
                 0 => {
                     ui.label(RichText::new("Gemini Live Translate").size(15.0).strong());
                     ui.add_space(4.0);
-                    ui.add(egui::Label::new("Gemini is Google's live translation. It runs in Google's cloud and is fast on PCs without an NVIDIA graphics card (about a second a line).").wrap());
+                    ui.add(egui::Label::new("Gemini is Google's live translation. It is fast on PCs without an NVIDIA graphics card (about a second a line). It runs in Google's cloud, so the sound Salin translates is sent to Google while it runs.").wrap());
                     ui.add_space(4.0);
-                    ui.add(egui::Label::new(RichText::new("While it runs, your PC's sound is sent to Google.").color(Color32::from_rgb(230, 170, 60))).wrap());
+                    ui.add(egui::Label::new("Gemini needs a free key from Google, made with a Google account.").wrap());
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Do you have a Google account?").strong());
                     ui.add_space(4.0);
-                    ui.add(egui::Label::new(RichText::new("A Google account is needed. If you don't have one, you can make one for free at accounts.google.com.").strong()).wrap());
-                    ui.add_space(6.0);
-                    link_problem = link_button(ui, "Create a Google account", gemini_key::ACCOUNT_PAGE, "Opens Google's sign-up page in your browser. Skip this if you already have a Google account.");
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(result) = link_button(ui, "Log in to my Google account", gemini_key::LOGIN_PAGE, "Opens Google's sign-in page in your browser. After you log in, Google takes you to the page where the key is made.") {
+                            link_problem = result.err();
+                            setup.step = 1;
+                        }
+                        if let Some(result) = link_button(ui, "Create a Google account", gemini_key::ACCOUNT_PAGE, "Opens Google's free sign-up page in your browser. When the account is made, Google takes you to the page where the key is made.") {
+                            link_problem = result.err();
+                            setup.step = 1;
+                        }
+                    });
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         if ui.button("Cancel").on_hover_text("Closes the setup. Nothing is changed.").clicked() {
                             action = SetupAction::Close;
-                        }
-                        if ui.button("Next").on_hover_text("Next: get your key from Google.").clicked() {
-                            setup.step = 1;
                         }
                     });
                 }
                 1 => {
                     ui.label(RichText::new("Get your key from Google").size(15.0).strong());
                     ui.add_space(4.0);
-                    step_line(ui, 1, "Press Open Google AI Studio below. Your browser opens Google's key page.");
-                    step_line(ui, 2, "Sign in with your Google account when the page asks.");
-                    step_line(ui, 3, "Click Create API key. If Google asks you to pick a project, the one it suggests is fine.");
-                    step_line(ui, 4, "Your key appears. Click the copy button next to it.");
-                    step_line(ui, 5, "Come back here and press Next.");
+                    step_line(ui, 1, "In your browser, log in or finish making your account. Google then opens the page where the key is made (Google AI Studio).");
+                    step_line(ui, 2, "Click Create API key. If Google asks you to pick a project, the one it suggests is fine.");
+                    step_line(ui, 3, "Your key appears. Click the copy button next to it.");
+                    step_line(ui, 4, "Come back here and press Next.");
                     ui.add_space(6.0);
-                    link_problem = link_button(ui, "Open Google AI Studio", gemini_key::KEY_PAGE, "Opens Google AI Studio's key page in your browser.");
+                    if let Some(result) = link_button(ui, "Open the key page again", gemini_key::KEY_PAGE, "Opens Google AI Studio's key page in your browser, if the page was closed or didn't open.") {
+                        link_problem = result.err();
+                    }
                     ui.add_space(4.0);
                     ui.add(egui::Label::new(RichText::new("Google sets the key's limits and any charges; AI Studio shows them. Keep the key private, like a password.").size(10.0).color(theme::muted())).wrap());
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button("Back").on_hover_text("Back to what Gemini is.").clicked() {
+                        if ui.button("Back").on_hover_text("Back to logging in or making a Google account.").clicked() {
                             setup.step = 0;
                         }
                         if ui.button("Next").on_hover_text("Next: paste the key you copied.").clicked() {

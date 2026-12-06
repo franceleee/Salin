@@ -143,6 +143,11 @@ pub struct SalinApp {
 }
 
 impl SalinApp {
+    /// [Claude] 1.0.15: a problem found before the window opened (the icon).
+    pub fn show_warning(&mut self, text: String) {
+        self.warning = Some(text);
+    }
+
     pub fn new(data_dir: PathBuf) -> Self {
         let settings_path = settings::settings_path(&data_dir);
         let (saved, settings_problem) = match settings::load(&settings_path) {
@@ -634,13 +639,12 @@ impl SalinApp {
     /// [Claude] 1.0.11: the engine Start runs: Automatic settled from the
     /// race results (events::automatic), and Race only in developer mode.
     fn active_engine(&self) -> EngineChoice {
-        // [Claude] 1.0.13 (Franz): Simple mode always uses Whisper.
-        if !self.full_app {
-            return EngineChoice::Whisper;
-        }
+        // [Claude] 1.0.15 (Franz): Simple mode uses the engine picked too (it
+        // offers Gemini for PCs without an NVIDIA card); Race only in the full
+        // app with developer mode on.
         match self.engine {
             EngineChoice::Auto => self.automatic_engine(),
-            EngineChoice::Race if !self.developer_mode => self.automatic_engine(),
+            EngineChoice::Race if !self.developer_mode || !self.full_app => self.automatic_engine(),
             other => other,
         }
     }
@@ -1317,30 +1321,35 @@ impl SalinApp {
         }
     }
 
-    /// [Claude] gemini-test: Whisper, Gemini or both.
-    /// [Claude] 1.0.11: Automatic first; Race only in developer mode.
-    fn engine_section(&mut self, ui: &mut egui::Ui) {
-        controls::section_title(ui, "Engine");
+    /// [Claude] 1.0.15 (Franz): the engine dropdown and what Automatic picked,
+    /// shared by the full app's Engine section and Simple mode. Picking Gemini
+    /// without a key opens Set up Gemini. The cloud is mentioned once, in Set
+    /// up Gemini, not here.
+    pub(in crate::app) fn engine_picker(&mut self, ui: &mut egui::Ui, id: &str, with_race: bool) {
         let mut engines = vec![
             (EngineChoice::Auto, "Automatic (fastest for this PC)".to_owned()),
             (EngineChoice::Whisper, "Whisper (on this PC)".to_owned()),
             (EngineChoice::Gemini, "Gemini Live Translate (cloud)".to_owned()),
         ];
-        if self.developer_mode {
+        if with_race {
             engines.push((EngineChoice::Race, "Race: both side by side".to_owned()));
         }
         let before = self.engine;
+        // Race isn't offered here: show it as Automatic, which is what it runs.
+        let mut shown = if !with_race && self.engine == EngineChoice::Race { EngineChoice::Auto } else { self.engine };
         ui.add_enabled_ui(!self.running && !self.starting, |ui| {
-            controls::dropdown_row(ui, "salin_engine", "Engine", "Automatic picks the faster engine for this PC (from the Whisper vs Gemini race). Whisper runs on this PC. Gemini sends the PC's audio to Google and needs a key from Google (Set up Gemini walks you through it).", &mut self.engine, &engines);
+            controls::dropdown_row(ui, id, "Engine", "Automatic picks the faster engine for this PC (from the Whisper vs Gemini race). Whisper runs on this PC. Gemini runs in Google's cloud and needs a key from Google (Set up Gemini walks you through it).", &mut shown, &engines);
         });
+        if shown != before && !(shown == EngineChoice::Auto && before == EngineChoice::Race && !with_race) {
+            self.engine = shown;
+        }
         // [Claude] 1.0.13 (Franz): picking Gemini without a key opens the setup.
         if self.engine != before && self.engine == EngineChoice::Gemini && gemini::api_key().is_none() {
             self.engine = before;
             self.gemini_setup = Some(gemini_setup::GeminiSetup::new(true));
         }
-        let active = self.active_engine();
-        if self.engine == EngineChoice::Auto {
-            let why = match (active, cfg!(feature = "cuda")) {
+        if matches!(self.engine, EngineChoice::Auto | EngineChoice::Race) && !(with_race && self.engine == EngineChoice::Race) {
+            let why = match (self.active_engine(), cfg!(feature = "cuda")) {
                 (EngineChoice::Whisper, true) => "Automatic uses Whisper: this Salin runs Whisper on an NVIDIA card, where it showed the same words 1.4–1.9 s sooner than Gemini in the race.",
                 (EngineChoice::Whisper, false) => "Automatic uses Whisper: no Gemini key is set up. Without an NVIDIA card Whisper is slow here (about 20 s a line on a laptop processor); press Set up Gemini below to use Gemini (about 1 s).",
                 (_, true) => "Automatic uses Gemini until the Whisper model is installed (with an NVIDIA card Whisper is faster).",
@@ -1348,9 +1357,13 @@ impl SalinApp {
             };
             ui.label(RichText::new(why).size(10.0).color(theme::muted()));
         }
-        if active != EngineChoice::Whisper {
-            ui.label(RichText::new("Cloud: while it runs, the PC's audio is sent to Google.").size(10.0).color(Color32::from_rgb(230, 170, 60)));
-        }
+    }
+
+    /// [Claude] gemini-test: Whisper, Gemini or both.
+    /// [Claude] 1.0.11: Automatic first; Race only in developer mode.
+    fn engine_section(&mut self, ui: &mut egui::Ui) {
+        controls::section_title(ui, "Engine");
+        self.engine_picker(ui, "salin_engine", self.developer_mode);
         // [Claude] 1.0.13 (Franz): the key is set up from here, step by step.
         self.gemini_key_row(ui);
         // [Claude] 1.0.5: the model list.
@@ -1415,8 +1428,6 @@ impl SalinApp {
                     .on_hover_text("Minimizing takes Salin off the taskbar; it keeps translating.");
                 ui.label(RichText::new("Click Salin's icon by the clock for Live translate on/off and Show full app. Right-click it to close Salin completely.").size(10.0).color(theme::muted()));
                 ui.add_space(6.0);
-                let cloud = self.active_engine() != EngineChoice::Whisper;
-                ui.label(RichText::new(if cloud { "Cloud engine in use: the PC's audio goes to Google while it runs." } else { "Local processing: audio is processed on this PC and is not uploaded." }).size(10.0).color(theme::muted()));
                 ui.label(RichText::new(concat!("SALIN ", env!("CARGO_PKG_VERSION"), " · WINDOWS")).size(9.0).color(theme::muted()));
             }
             2 => {
@@ -1850,7 +1861,8 @@ mod tests {
     /// [Claude] 1.0.13: Simple mode (the default for a new settings file),
     /// with the overlay on and off, in both layouts, and every step of the
     /// Install model and Set up Gemini popups. Nothing panics and nothing is
-    /// wider than the window. Simple mode always runs Whisper.
+    /// wider than the window. [Claude] 1.0.15: Simple mode runs the engine
+    /// picked (Automatic, Whisper or Gemini), never the race.
     #[test]
     fn simple_mode_and_popups_draw_headless() {
         let dir = std::env::temp_dir().join(format!("salin-simple-test-{}", std::process::id()));
@@ -1858,7 +1870,12 @@ mod tests {
         let mut app = SalinApp::new(dir.clone());
         assert!(!app.full_app, "a new install opens in Simple mode");
         app.engine = EngineChoice::Gemini;
-        assert_eq!(app.active_engine(), EngineChoice::Whisper, "Simple mode always uses Whisper");
+        assert_eq!(app.active_engine(), EngineChoice::Gemini, "Simple mode runs the engine picked");
+        assert!(app.can_start(), "Gemini starts without the Whisper model");
+        app.developer_mode = true;
+        app.engine = EngineChoice::Race;
+        assert_ne!(app.active_engine(), EngineChoice::Race, "no race in Simple mode");
+        app.developer_mode = false;
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let mut time = 0.0;
@@ -1883,16 +1900,20 @@ mod tests {
             }
         };
         let sizes = [Vec2::new(1280.0, 800.0), Vec2::new(760.0, 480.0)];
-        for layout in [tabs::PageLayout::Wide, tabs::PageLayout::Narrow] {
-            app.layout = layout;
-            for overlay_on in [false, true] {
-                if let Ok(mut overlay) = app.overlay.lock() {
-                    overlay.settings.enabled = overlay_on;
-                }
-                for size in sizes {
-                    draw(&mut app, size);
+        for engine in [EngineChoice::Auto, EngineChoice::Whisper, EngineChoice::Gemini, EngineChoice::Race] {
+            app.engine = engine;
+            for layout in [tabs::PageLayout::Wide, tabs::PageLayout::Narrow] {
+                app.layout = layout;
+                for overlay_on in [false, true] {
+                    if let Ok(mut overlay) = app.overlay.lock() {
+                        overlay.settings.enabled = overlay_on;
+                    }
+                    for size in sizes {
+                        draw(&mut app, size);
+                    }
                 }
             }
+            assert_eq!(app.engine, engine, "drawing Simple mode leaves the engine as it was");
         }
         // [Claude] 1.0.14: Show only the line being spoken, with a line and without.
         if let Ok(mut overlay) = app.overlay.lock() {

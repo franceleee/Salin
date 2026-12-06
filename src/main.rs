@@ -11,6 +11,7 @@ mod events;
 mod gemini;
 mod gemini_key;
 mod guide;
+mod icon;
 mod isolation;
 mod lyrics;
 mod model;
@@ -70,20 +71,30 @@ fn run() -> Result<()> {
         settings::Loaded::Ok(saved) => (saved.window_size, saved.window_maximized),
         _ => (None, false),
     };
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size(window_size(saved_size))
-            .with_min_inner_size(MIN_WINDOW)
-            .with_maximized(maximized),
-        ..Default::default()
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size(window_size(saved_size))
+        .with_min_inner_size(MIN_WINDOW)
+        .with_maximized(maximized);
+    // [Claude] 1.0.15 (Franz): Salin's sound-bars icon on the window and taskbar.
+    let icon_problem = match icon::window_icon() {
+        Ok(picture) => {
+            viewport = viewport.with_icon(picture);
+            None
+        }
+        Err(problem) => Some(problem),
     };
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
 
     eframe::run_native(
         concat!("Salin ", env!("CARGO_PKG_VERSION")),
         options,
         Box::new(move |cc| {
             theme::apply(&cc.egui_ctx);
-            Ok(Box::new(app::SalinApp::new(app_dir)))
+            let mut app = app::SalinApp::new(app_dir);
+            if let Some(problem) = icon_problem {
+                app.show_warning(problem);
+            }
+            Ok(Box::new(app))
         }),
     )
     .map_err(|e| anyhow::anyhow!("the window could not be opened: {e}"))?;

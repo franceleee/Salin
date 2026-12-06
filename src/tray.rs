@@ -126,49 +126,11 @@ pub mod layout {
     }
 }
 
-/// The tray icon's picture: a round badge with two subtitle lines, gold when
-/// live translation is on, grey when off. RGBA, size × size, straight alpha.
-pub fn icon_pixels(size: u32, lit: bool) -> Vec<u8> {
-    let fill: [f32; 3] = if lit { [214.0, 181.0, 105.0] } else { [142.0, 150.0, 164.0] };
-    let ink: [f32; 3] = [20.0, 21.0, 24.0];
-    let n = size as f32;
-    let centre = n / 2.0;
-    let radius = n / 2.0 - 0.5;
-    // Two bars (subtitle lines): the lower one wider.
-    let bar_h = (n * 0.12).max(1.5);
-    let bars = [
-        (n * 0.30, n * 0.70, n * 0.40),
-        (n * 0.22, n * 0.78, n * 0.60),
-    ];
-    let mut out = vec![0u8; (size * size * 4) as usize];
-    let samples = 4;
-    for py in 0..size {
-        for px in 0..size {
-            let (mut cover, mut ink_cover) = (0.0f32, 0.0f32);
-            for sy in 0..samples {
-                for sx in 0..samples {
-                    let x = px as f32 + (sx as f32 + 0.5) / samples as f32;
-                    let y = py as f32 + (sy as f32 + 0.5) / samples as f32;
-                    let inside = (x - centre).powi(2) + (y - centre).powi(2) <= radius * radius;
-                    if inside {
-                        cover += 1.0;
-                        if bars.iter().any(|&(left, right, top)| x >= left && x <= right && y >= top && y <= top + bar_h) {
-                            ink_cover += 1.0;
-                        }
-                    }
-                }
-            }
-            let total = (samples * samples) as f32;
-            let alpha = cover / total;
-            let mix = if cover > 0.0 { ink_cover / cover } else { 0.0 };
-            let i = ((py * size + px) * 4) as usize;
-            for c in 0..3 {
-                out[i + c] = (fill[c] * (1.0 - mix) + ink[c] * mix).round() as u8;
-            }
-            out[i + 3] = (alpha * 255.0).round() as u8;
-        }
-    }
-    out
+/// [Claude] 1.0.15 (Franz): the tray icon's picture is Salin's sound-bars
+/// icon, in colour while live translation is on, grey when off. RGBA,
+/// size × size, straight alpha.
+pub fn icon_pixels(size: u32, lit: bool) -> Result<Vec<u8>, String> {
+    crate::icon::pixels(size, lit)
 }
 
 /// The text beside the switch.
@@ -494,7 +456,16 @@ mod native {
 
     unsafe fn make_icon(lit: bool) -> HICON {
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.clamp(16, 64);
-        let pixels = icon_pixels(size as u32, lit);
+        let pixels = match icon_pixels(size as u32, lit) {
+            Ok(pixels) => pixels,
+            Err(problem) => {
+                // Windows' plain program icon is shown instead (add_icon).
+                if let Some(s) = shared() {
+                    report(&s, problem);
+                }
+                return std::ptr::null_mut();
+            }
+        };
         let mut info: BITMAPINFO = unsafe { std::mem::zeroed() };
         info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
         info.bmiHeader.biWidth = size;
@@ -1003,15 +974,12 @@ mod tests {
     }
 
     #[test]
-    fn icon_is_round_and_changes_with_live() {
+    fn icon_changes_with_live() {
         for size in [16, 20, 24, 32] {
-            let off = icon_pixels(size, false);
-            let on = icon_pixels(size, true);
+            let off = icon_pixels(size, false).unwrap();
+            let on = icon_pixels(size, true).unwrap();
             assert_eq!(off.len(), (size * size * 4) as usize);
-            // Corners see-through, centre solid.
-            assert_eq!(off[3], 0);
-            let centre = (((size / 2) * size + size / 2) * 4) as usize;
-            assert_eq!(off[centre + 3], 255);
+            assert_eq!(off[3], 0, "corners see-through");
             assert_ne!(off, on);
         }
     }
