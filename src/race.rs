@@ -334,7 +334,15 @@ mod tests {
         spawn_relay(Racer::Whisper, w_events_rx, out_tx.clone(), log.clone(), gate.clone()).unwrap();
         spawn_relay(Racer::Gemini, g_events_rx, out_tx.clone(), log.clone(), gate.clone()).unwrap();
         let g_stop = stop.clone();
-        std::thread::spawn(move || {
+        if let Some(key) = crate::gemini::api_key() {
+            println!("using the real Gemini");
+            std::thread::spawn(move || {
+                if let Err(e) = crate::gemini::run_gemini_worker(key, "en".into(), g_audio_rx, g_events_tx.clone(), g_stop) {
+                    let _ = g_events_tx.send(UiEvent::Error(format!("{e:#}")));
+                }
+                let _ = g_events_tx.send(UiEvent::SessionStopped);
+            });
+        } else { std::thread::spawn(move || {
             let _ = g_events_tx.send(UiEvent::EngineReady { backend: "fake".into() });
             while !g_stop.load(Ordering::Relaxed) {
                 match g_audio_rx.recv_timeout(Duration::from_millis(50)) {
@@ -343,7 +351,7 @@ mod tests {
                 }
             }
             let _ = g_events_tx.send(UiEvent::SessionStopped);
-        });
+        }); }
         let w_stop = stop.clone();
         let worker = std::thread::spawn(move || {
             let r = run_translation_worker(EngineModel { path: model.into(), name: "test model", vad_path }, TranslationMode::AutoNonEnglish, "en".into(), w_audio_rx, w_events_tx.clone(), w_stop, None, MusicSetup::off());
@@ -378,7 +386,8 @@ mod tests {
         }
         stop.store(true, Ordering::Relaxed);
         let _ = worker.join();
-        println!("lines: {lines}; race: {:?}", summary(&log.lock().unwrap(), Racer::Whisper));
+        println!("lines: {lines}; Whisper: {:?}", summary(&log.lock().unwrap(), Racer::Whisper));
+        println!("Gemini: {:?}", summary(&log.lock().unwrap(), Racer::Gemini));
         assert!(lines > 0, "Whisper produced no lines in the race");
     }
 }

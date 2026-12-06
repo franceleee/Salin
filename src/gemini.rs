@@ -26,7 +26,8 @@ pub const MODEL: &str = "models/gemini-4-live-translate";
 pub const KEY_VARIABLE: &str = "GEMINI_API_KEY";
 const ENDPOINT: &str = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 /// A line with no new words for this long is finished.
-const IDLE_FINISH: Duration = Duration::from_millis(1200);
+/// Gemini sends a piece about once a second, so this is a real pause.
+const IDLE_FINISH: Duration = Duration::from_millis(2000);
 /// A line longer than this is finished at its last sentence end.
 const LONG_LINE: usize = 90;
 /// Reconnects in a row that may fail before the engine gives up.
@@ -412,7 +413,7 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
     }
     finish(&mut line, &language, Instant::now(), true, &events);
     let _ = socket.close(None);
-    let _ = events.send(UiEvent::Status(format!("Gemini: {:.0} s of audio sent", sent_seconds)));
+    let _ = events.send(UiEvent::Status(format!("{:.0} s of audio sent", sent_seconds)));
     Ok(())
 }
 

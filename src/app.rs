@@ -250,6 +250,7 @@ impl SalinApp {
 
     fn poll_events(&mut self) {
         while let Ok(event) = self.events_rx.try_recv() {
+            debug_event(&event);
             match event {
                 UiEvent::Status(status) => self.status = status,
                 UiEvent::ModelProgress { downloaded, total } => {
@@ -284,6 +285,13 @@ impl SalinApp {
                     self.started_at = Some(Instant::now());
                     if let (Some(audio_tx), Some(stop)) = (self.pending_audio_tx.take(), self.stop_flag.clone()) {
                         let events = self.events_tx.clone();
+                        // [Claude] gemini-test debugging: SALIN_DEBUG_WAV feeds a 16 kHz mono WAV instead of the PC's sound.
+                        if let Ok(wav) = std::env::var("SALIN_DEBUG_WAV") {
+                            if let Ok(handle) = thread::Builder::new().name("salin-debug-wav".to_owned()).spawn(move || debug_feed_wav(&wav, audio_tx, stop)) {
+                                self.workers.push(handle);
+                            }
+                            continue;
+                        }
                         let handle = thread::Builder::new()
                             .name("salin-system-audio".to_owned())
                             .spawn(move || {
@@ -1398,6 +1406,12 @@ impl eframe::App for SalinApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // [Claude] gemini-test debugging: SALIN_DEBUG_AUTOSTART starts translating on the first frame.
+        static AUTOSTARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if std::env::var("SALIN_DEBUG_AUTOSTART").is_ok() && !AUTOSTARTED.swap(true, Ordering::Relaxed) {
+            self.start_session();
+            debug_line(&format!("autostart: status {:?}, error {:?}", self.status, self.last_error));
+        }
         self.poll_events();
         self.join_finished_workers();
         self.tray_frame(ctx, frame);
@@ -1441,6 +1455,42 @@ impl Drop for SalinApp {
         }
         self.pending_audio_tx = None;
     }
+}
+
+/// [Claude] gemini-test debugging: SALIN_DEBUG_EVENTS=<file> writes every
+/// event the window receives (not levels or speed), with the time.
+fn debug_line(line: &str) {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let Ok(path) = std::env::var("SALIN_DEBUG_EVENTS") else { return };
+    let at = START.get_or_init(Instant::now).elapsed().as_secs_f32();
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{at:7.2} {line}");
+    }
+}
+
+fn debug_event(event: &UiEvent) {
+    if !matches!(event, UiEvent::AudioLevel(_) | UiEvent::Performance { .. }) {
+        debug_line(&format!("{event:?}"));
+    }
+}
+
+fn debug_feed_wav(path: &str, audio_tx: SyncSender<Vec<f32>>, stop: Arc<AtomicBool>) {
+    let Ok(wav) = std::fs::read(path) else { debug_line("debug wav: could not read"); return };
+    let Some(at) = wav.windows(4).position(|w| w == b"data").map(|p| p + 8) else { return };
+    let mut samples: Vec<f32> = wav[at..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+    samples.extend(std::iter::repeat_n(0.0, 16_000 * 20));
+    let t0 = Instant::now();
+    for (n, block) in samples.chunks(1600).enumerate() {
+        if stop.load(Ordering::Relaxed) || audio_tx.try_send(block.to_vec()).is_err() {
+            debug_line(&format!("debug wav: stopped at block {n}"));
+            return;
+        }
+        if let Some(wait) = Duration::from_millis(100 * (n as u64 + 1)).checked_sub(t0.elapsed()) {
+            thread::sleep(wait);
+        }
+    }
+    debug_line("debug wav: finished");
 }
 
 /// [Claude] 1.0.9: the HWND of Salin's window (0 when it can't be read).
