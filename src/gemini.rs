@@ -49,7 +49,7 @@ fn setup_message(target: &str, handle: Option<&str>, resumption: bool) -> Value 
         "model": MODEL,
         "generationConfig": {
             "responseModalities": ["AUDIO"],
-            "translationConfig": { "targetLanguageCode": target }
+            "translationConfig": { "targetLanguageCode": target, "echoTargetLanguage": true }
         },
         "inputAudioTranscription": {},
         "outputAudioTranscription": {}
@@ -84,6 +84,21 @@ fn set_read_timeout(socket: &Socket, timeout: Duration) {
 
 fn is_timeout(error: &tungstenite::Error) -> bool {
     matches!(error, tungstenite::Error::Io(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
+}
+
+/// Tests only: SALIN_GEMINI_DEBUG=1 prints each server message, audio left out.
+fn debug_print(text: &str) {
+    if cfg!(test) && std::env::var("SALIN_GEMINI_DEBUG").is_ok() {
+        let mut value: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+        if let Some(parts) = value.pointer_mut("/serverContent/modelTurn/parts").and_then(Value::as_array_mut) {
+            for part in parts {
+                if let Some(data) = part.pointer_mut("/inlineData/data") {
+                    *data = Value::String("<audio>".to_owned());
+                }
+            }
+        }
+        println!("    << {}", value.to_string().chars().take(300).collect::<String>());
+    }
 }
 
 /// What one server message means for the line being built.
@@ -317,9 +332,18 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
         // Read what came back.
         let mut reconnect = false;
         loop {
-            match socket.read() {
-                Ok(Message::Text(text)) => {
-                    let parsed = parse(text.as_str());
+            let incoming = match socket.read() {
+                // Gemini sends its JSON in binary frames as well as text ones.
+                Ok(Message::Text(text)) => Ok(Some(text.as_str().to_owned())),
+                Ok(Message::Binary(bytes)) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+                Ok(Message::Ping(_)) | Ok(Message::Pong(_)) | Ok(Message::Frame(_)) => Ok(None),
+                other => Err(other),
+            };
+            match incoming {
+                Ok(None) => {}
+                Ok(Some(text)) => {
+                    debug_print(&text);
+                    let parsed = parse(&text);
                     if let Some(error) = parsed.error {
                         bail!(error);
                     }
@@ -345,20 +369,20 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
                         reconnect = true;
                     }
                 }
-                Ok(Message::Binary(_)) | Ok(Message::Ping(_)) | Ok(Message::Pong(_)) | Ok(Message::Frame(_)) => {}
-                Ok(Message::Close(frame)) => {
+                Err(Ok(Message::Close(frame))) => {
                     if handle.is_some() && !stop.load(Ordering::Relaxed) {
                         reconnect = true;
                         break;
                     }
                     bail!(close_reason(frame.as_ref()));
                 }
-                Err(e) if is_timeout(&e) => break,
-                Err(tungstenite::Error::ConnectionClosed) | Err(tungstenite::Error::AlreadyClosed) => {
+                Err(Ok(_)) => {}
+                Err(Err(e)) if is_timeout(&e) => break,
+                Err(Err(tungstenite::Error::ConnectionClosed)) | Err(Err(tungstenite::Error::AlreadyClosed)) => {
                     if handle.is_some() { reconnect = true; break; }
                     bail!("Gemini closed the connection");
                 }
-                Err(e) => bail!(scrub(format!("the Gemini connection failed: {e}"), &key)),
+                Err(Err(e)) => bail!(scrub(format!("the Gemini connection failed: {e}"), &key)),
             }
             if reconnect { break; }
         }

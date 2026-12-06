@@ -9,6 +9,9 @@
 - New dependencies: tungstenite 0.30 (rustls, webpki roots), base64 0.22.
 - Verification (laptop, 2026-12-05, CPU build): Build-Salin.ps1 builds; `cargo test --release`: 93 passed, 0 failed, 12 ignored (new: setup message shape, PCM encoding, server message reading, line building, key scrubbing, race delays). **Not tested: a real Gemini connection** (no API key on the laptop), the app on screen. The message format comes from Google's docs; whether transcript pieces are new words or the whole line so far was not documented, so both are handled. Real-clip test: `GEMINI_API_KEY=… SALIN_TEST_WAV=clip.wav cargo test --release gemini_on_a_real_clip -- --ignored --nocapture`.
 - Fair race: on the laptop Whisper runs on the CPU at 3–4× real time, so its times there are not meaningful; race on the NVIDIA desktop.
+- **Fix (2026-12-05, after the first desktop test showed no Gemini text):** Gemini sends its JSON in **binary** WebSocket frames; they were ignored after the setup, so no text ever came. Now read as text. `echoTargetLanguage` is on, so English speech is shown too (as Whisper does) instead of Gemini staying silent.
+- **First real Gemini run (laptop, key set):** an 11 s English TTS clip came back as two lines, each piece about 1 s behind the speech; the last words arrived 1.3 s after the clip ended. Pieces are new words only (not the whole line). No turnComplete was sent during continuous speech, so lines end at a sentence end (long lines) or after 1.2 s with no new words.
+- **Race wiring checked** (new ignored test `race_plumbing_with_real_whisper`: real Whisper Medium on the CPU and the real speech detector, a stand-in for Gemini): all 4 Whisper lines came through with their [Whisper] marks. Franz saw no Whisper lines in Race on the desktop; not reproduced here.
 
 # Salin 1.0.10 — Salin Setup
 

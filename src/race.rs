@@ -306,4 +306,79 @@ mod tests {
         let starts: Vec<bool> = log.texts.iter().map(|t| t.starts_line).collect();
         assert_eq!(starts, vec![true, false, false, true]);
     }
+    /// The race's plumbing with the real Whisper worker and a stand-in for
+    /// Gemini that only takes the audio. SALIN_TEST_MODEL, SALIN_TEST_WAV,
+    /// optional SALIN_TEST_VAD. cargo test --release race_plumbing -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn race_plumbing_with_real_whisper() {
+        use crate::engine::{EngineModel, MusicSetup, run_translation_worker};
+        use crate::events::TranslationMode;
+        use std::sync::mpsc;
+        let model = std::env::var("SALIN_TEST_MODEL").expect("SALIN_TEST_MODEL");
+        let vad_path: PathBuf = std::env::var("SALIN_TEST_VAD").unwrap_or_default().into();
+        let wav = std::fs::read(std::env::var("SALIN_TEST_WAV").expect("SALIN_TEST_WAV")).unwrap();
+        let at = wav.windows(4).position(|w| w == b"data").unwrap() + 8;
+        let mut samples: Vec<f32> = wav[at..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0).collect();
+        samples.extend(std::iter::repeat_n(0.0, 16_000 * 3));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (out_tx, out_rx) = mpsc::channel();
+        let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<f32>>(600);
+        let log: SharedRace = Arc::new(Mutex::new(RaceLog::new(Instant::now())));
+        let gate = Arc::new(Gate::default());
+        let (w_audio_tx, w_audio_rx) = mpsc::sync_channel::<Vec<f32>>(600);
+        let (g_audio_tx, g_audio_rx) = mpsc::sync_channel::<Vec<f32>>(600);
+        let (w_events_tx, w_events_rx) = mpsc::channel();
+        let (g_events_tx, g_events_rx) = mpsc::channel();
+        spawn_fanout(audio_rx, vec![w_audio_tx, g_audio_tx], vad_path.clone(), log.clone(), out_tx.clone()).unwrap();
+        spawn_relay(Racer::Whisper, w_events_rx, out_tx.clone(), log.clone(), gate.clone()).unwrap();
+        spawn_relay(Racer::Gemini, g_events_rx, out_tx.clone(), log.clone(), gate.clone()).unwrap();
+        let g_stop = stop.clone();
+        std::thread::spawn(move || {
+            let _ = g_events_tx.send(UiEvent::EngineReady { backend: "fake".into() });
+            while !g_stop.load(Ordering::Relaxed) {
+                match g_audio_rx.recv_timeout(Duration::from_millis(50)) {
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    _ => {}
+                }
+            }
+            let _ = g_events_tx.send(UiEvent::SessionStopped);
+        });
+        let w_stop = stop.clone();
+        let worker = std::thread::spawn(move || {
+            let r = run_translation_worker(EngineModel { path: model.into(), name: "test model", vad_path }, TranslationMode::AutoNonEnglish, "en".into(), w_audio_rx, w_events_tx.clone(), w_stop, None, MusicSetup::off());
+            if let Err(e) = &r { let _ = w_events_tx.send(UiEvent::Error(format!("{e:#}"))); }
+            let _ = w_events_tx.send(UiEvent::SessionStopped);
+        });
+        loop {
+            match out_rx.recv_timeout(Duration::from_secs(120)).expect("no EngineReady") {
+                UiEvent::EngineReady { backend } => { println!("ready: {backend}"); break; }
+                UiEvent::Error(e) => panic!("{e}"),
+                other => println!("before ready: {other:?}"),
+            }
+        }
+        let t0 = Instant::now();
+        let feeder = std::thread::spawn(move || {
+            for (n, block) in samples.chunks(1600).enumerate() {
+                if audio_tx.try_send(block.to_vec()).is_err() { println!("capture: send failed at block {n}"); break; }
+                let due = Duration::from_millis(100 * (n as u64 + 1));
+                if let Some(wait) = due.checked_sub(t0.elapsed()) { std::thread::sleep(wait); }
+            }
+        });
+        let mut lines = 0;
+        while let Ok(event) = out_rx.recv_timeout(Duration::from_secs(90)) {
+            let now = t0.elapsed().as_secs_f32();
+            match event {
+                UiEvent::Transcript(e) => { lines += 1; println!("[{now:5.1}] LINE {}", e.text); }
+                UiEvent::Partial(p) if !p.is_empty() => println!("[{now:5.1}] live {p}"),
+                UiEvent::Performance { .. } | UiEvent::AudioLevel(_) => {}
+                other => println!("[{now:5.1}] {other:?}"),
+            }
+            if feeder.is_finished() && now > 200.0 { break; }
+        }
+        stop.store(true, Ordering::Relaxed);
+        let _ = worker.join();
+        println!("lines: {lines}; race: {:?}", summary(&log.lock().unwrap(), Racer::Whisper));
+        assert!(lines > 0, "Whisper produced no lines in the race");
+    }
 }
