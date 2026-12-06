@@ -1,6 +1,6 @@
 [package]
 name = "salin"
-version = "1.0.10"
+version = "1.0.11"
 edition = "2024"
 description = "Local multilingual system-audio translation to English, with VoiceID speaker names"
 license = "MIT"
@@ -41,3 +41,15 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# [Claude] 1.0.11 (Franz): the auto builder's quick build (Build-Salin.ps1
+# -Quick, used by build.bat and watch.bat). The same as release but no LTO
+# pass, the code split across all CPU cores and the last build's work reused,
+# so a change to Salin rebuilds in seconds instead of minutes. Whisper, ONNX
+# Runtime and mpv (the heavy work) are built the same way, so subtitles are as
+# fast. Salin Setup is always packed from the full release build.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

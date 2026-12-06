@@ -30,18 +30,32 @@ pub struct Settings {
     /// itself; it opens the way it was left.
     pub window_size: Option<[f32; 2]>,
     pub window_maximized: bool,
-    /// [Claude] 1.0.3: the two halves: which tabs are where, and the divider.
-    /// [Claude] 1.0.4: the half and two quarters; an older or unreadable
-    /// layout loads as the nearest layout, never failing the whole file.
-    #[serde(deserialize_with = "crate::dock::lenient")]
-    pub dock: crate::dock::DockState,
+    /// [Claude] 1.0.11: the tab in front (Live, Media or Guide) and the part
+    /// shown under the Media player. A 1.0.3–1.0.10 "dock" layout in the file
+    /// is ignored (and dropped on the next save); a value that can't be read
+    /// gives the default instead of failing the whole file.
+    #[serde(deserialize_with = "lenient")]
+    pub tab: crate::tabs::MainTab,
+    #[serde(deserialize_with = "lenient")]
+    pub media_view: crate::voiceid_page::MediaView,
     /// [Claude] 1.0.6: Music mode (Off when missing, as before).
     pub music: MusicSwitch,
     /// [Claude] 1.0.9: minimizing takes Salin off the taskbar into the
     /// tray (on when missing).
     pub minimize_to_tray: bool,
     /// [Claude] gemini-test: Whisper (when missing), Gemini or both.
+    /// [Claude] 1.0.11: Automatic is the default for new settings; Race only
+    /// in developer mode.
+    #[serde(deserialize_with = "lenient")]
     pub engine: EngineChoice,
+    /// [Claude] 1.0.11 (Franz): shows the Whisper vs Gemini race (off when missing).
+    pub developer_mode: bool,
+}
+
+/// [Claude] 1.0.11: a value this Salin can't read gives its default.
+fn lenient<'de, D: serde::Deserializer<'de>, T: Default + serde::de::DeserializeOwned>(d: D) -> Result<T, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).unwrap_or_default())
 }
 
 impl Default for Settings {
@@ -57,10 +71,12 @@ impl Default for Settings {
             whisper_model: crate::model::WhisperModel::default(),
             window_size: None,
             window_maximized: false,
-            dock: crate::dock::DockState::default(),
+            tab: crate::tabs::MainTab::Live,
+            media_view: crate::voiceid_page::MediaView::People,
             music: MusicSwitch::Off,
             minimize_to_tray: true,
-            engine: EngineChoice::Whisper,
+            engine: EngineChoice::Auto,
+            developer_mode: false,
         }
     }
 }
@@ -150,8 +166,29 @@ mod tests {
                 assert_eq!(loaded.mode, TranslationMode::AutoNonEnglish);
                 // [Claude] 1.0.9: older files: minimizing goes to the tray.
                 assert!(loaded.minimize_to_tray);
+                // [Claude] 1.0.11: older files keep developer mode off.
+                assert!(!loaded.developer_mode);
             }
             _ => panic!("partial settings did not load"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// [Claude] 1.0.11: a 1.0.10 file with the old dock layout and the Race
+    /// engine loads; the layout is ignored and the tab starts on Live.
+    #[test]
+    fn file_from_1_0_10_loads() {
+        let dir = temp_dir("old");
+        let path = settings_path(&dir);
+        fs::write(&path, r#"{ "dock": {"panels":[["Media"],["People"],["Translate"]],"active":[0,0,0],"split":0.5}, "engine": "race", "tab": "nonsense", "minimize_to_tray": false }"#).unwrap();
+        match load(&path) {
+            Loaded::Ok(loaded) => {
+                assert_eq!(loaded.engine, EngineChoice::Race);
+                assert_eq!(loaded.tab, crate::tabs::MainTab::Live);
+                assert!(!loaded.minimize_to_tray);
+                assert!(!loaded.developer_mode);
+            }
+            _ => panic!("a 1.0.10 settings file did not load"),
         }
         let _ = fs::remove_dir_all(&dir);
     }

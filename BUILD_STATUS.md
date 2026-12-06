@@ -1,3 +1,43 @@
+# Salin 1.0.11 — one page at a time, Gemini built in, quick rebuilds
+
+## What changed in 1.0.11 (Franz, 2026-12-05)
+
+Requests:
+- "Redo the app so it's just one panel … the tab stays … narrow it down to 2 or 3."
+- "Three tabs but only one panel presentation at all times."
+- "Make the gemini branch the main branch, hide the Whisper vs race under developer mode, and write the results of the test into the feature."
+- "Incorporate the speed-up of the rebuild": his pick of options 2, 3 and 4 from the desktop thread.
+
+- **Branch**: 1.0.11, made from gemini-test (which holds all of 1.0.10 plus Gemini). `main` still has only the initial commit and was not touched; the numbered branches are the release line.
+- **One page per tab** (new `src/tabs.rs`; `src/dock.rs` removed): Live, Media, Guide (Ctrl+1/2/3).
+  - Live (`app.rs` `live_page`) has the transcript box (or a note while the overlay is on), then flow sections grouped as Translation, Subtitle overlay and App.
+  - Media (`voiceid_page.rs` `media_tab`) has the video at most 45 % high, then one scroll: player area, a `MediaView` switch (People, Speakers, Map, Matching, Songs) and that part.
+  - Settings saves `tab`, `media_view` and `developer_mode`. The old `dock` key is ignored, and unreadable values fall back to their defaults.
+  - UI text and GUIDE.md now name places as "Media > Speakers" and "Live > Engine". The "→" arrow shows as a box in Salin's font, so the Guide's arrows became ">".
+- **Engine**: new `EngineChoice::Auto` (default for new settings), settled at Start by `events::automatic(cuda build, whisper ready, key set)`. Race is offered only in developer mode; a saved Race outside it runs as Automatic.
+- **Race verdict** (`race::phrase_lead` / `race::verdict`): every three-word phrase both engines showed (live or finished) and which showed it first. The median and count are shown, with a verdict from 20 shared phrases on, and **Use Whisper / Use Gemini**. The First words and Caught up columns were dropped from the window (they stay in the CSV), because they did not compare like with like.
+- **Quick build**: `[profile.quick]` (inherits release; lto off, 16 codegen units, incremental).
+  - `Build-Salin.ps1 -Quick` builds it with `rust-lld`. If the link step fails it builds again with Microsoft's linker. It then copies the exe to `target\release\salin.exe` with a `salin.exe.quick` marker.
+  - `auto_build.ps1` (build.bat and watch.bat) uses `-Quick`. Its waits went from 2 s and 3 s to 0.5 s and 0.8 s.
+  - `installer/build.rs` refuses a quick exe unless `SALIN_EXE` is set.
+  - The first quick build compiles everything once (laptop: 3 min 11 s; on the desktop it also compiles Whisper with CUDA once, about 7 min).
+- **Not changed here**: the wait times in the desktop's git hook (`.git\hooks`, local to the desktop, not in the repo).
+
+## Verification (laptop, 2026-12-05, CPU build, no CUDA)
+
+- Build-Salin.ps1 (full): builds. `cargo test --release`: 92 passed, 0 failed, 13 ignored.
+  - New tests: tabs, a 1.0.10 settings file, `automatic`, phrase verdict, and every page and Media part drawn headless.
+  - Removed: the 5 dock tests.
+- Timings, one-line change to `src/app.rs`:
+  - Full release build: 1 min 46 s.
+  - Quick build with rust-lld: 15.7 s, and 14.4 s for the revert.
+  - Touch only: 3.8 s.
+- The app on screen, from a test folder (`target\uitest`, own settings): the Live and Media pages from the full build, and Live from the quick (rust-lld) build, all drawn correctly.
+- **Not tested**:
+  - A CUDA quick build with rust-lld (the desktop's first auto build will show it; it falls back to Microsoft's linker if lld fails).
+  - Gemini or Race in the new layout with real audio.
+  - Dragging a lane piece onto a card on the new Media page by hand.
+
 # Salin gemini-test — Gemini Live Translate trial (throwaway branch, not for merging)
 
 ## What this branch adds (Franz, 2026-12-05: see whether Gemini is faster than Whisper)

@@ -1,8 +1,7 @@
 use crate::audio;
 use crate::controls;
-use crate::dock::{self, DockState, PanelTab};
 use crate::engine;
-use crate::events::{EngineChoice, MusicSwitch, TranscriptEntry, TranslationMode, UiEvent};
+use crate::events::{self, EngineChoice, MusicSwitch, TranscriptEntry, TranslationMode, UiEvent};
 use crate::gemini;
 use crate::race;
 use crate::guide;
@@ -13,11 +12,12 @@ use crate::songs::{self, Library};
 use crate::songs_page::SongsPage;
 use crate::overlay::{self, BackgroundStyle, OverlaySettings, OverlayState, SharedOverlay, TextAlign};
 use crate::settings::{self, Settings};
+use crate::tabs::{self, MainTab};
 use crate::theme;
 use crate::tray::{Live, Tray};
 use crate::transcript;
 use crate::voiceid::{self, MatchSettings, Matcher, Store};
-use crate::voiceid_page::{self, VoiceIdPage};
+use crate::voiceid_page::{self, MediaExtra, MediaView, VoiceIdPage};
 use eframe::egui::{self, Align, Color32, FontId, Layout, RichText, Stroke, Vec2};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -62,8 +62,10 @@ pub struct SalinApp {
     workers: Vec<JoinHandle<()>>,
     started_at: Option<Instant>,
     clipboard_notice: String,
-    /// [Claude] 1.0.3: the two halves and their tabs (saved in settings).
-    dock: DockState,
+    /// [Claude] 1.0.11: the tab in front and the part under the Media
+    /// player (saved in settings).
+    tab: MainTab,
+    media_view: MediaView,
     panel_right: bool,
     partial: String,
     speed_ratio: Option<f32>,
@@ -114,6 +116,8 @@ pub struct SalinApp {
     /// last race's timings (kept after Stop so they can be saved).
     engine: EngineChoice,
     race: Option<race::SharedRace>,
+    /// [Claude] 1.0.11 (Franz): Race and its results only show in developer mode.
+    developer_mode: bool,
 }
 
 impl SalinApp {
@@ -149,8 +153,6 @@ impl SalinApp {
         let voice_model_ready = model::file_is_ready(&model::VOICEPRINT, &voice_model_path);
         let voice_settings = saved.voiceid.clone();
         let (saved_window_size, saved_window_maximized) = (saved.window_size, saved.window_maximized);
-        let mut saved_dock = saved.dock.clone();
-        saved_dock.sanitize();
         let matcher = Arc::new(RwLock::new(Matcher::new(&voice_store, &voice_settings)));
         let voice_page = VoiceIdPage::new(data_dir.clone(), voice_model_path.clone());
         let songs = SongsPage::new(Library::load(songs::folder(&data_dir)));
@@ -162,7 +164,10 @@ impl SalinApp {
         }
         let music_switch = saved.music;
         let minimize_to_tray = saved.minimize_to_tray;
-        let engine = saved.engine;
+        let developer_mode = saved.developer_mode;
+        // [Claude] 1.0.11: Race is a developer tool; outside developer mode
+        // a saved Race becomes Automatic.
+        let engine = if saved.engine == EngineChoice::Race && !developer_mode { EngineChoice::Auto } else { saved.engine };
         let (events_tx, events_rx) = mpsc::channel();
         let mut languages = Vec::new();
         for id in 0..=whisper_rs::get_lang_max_id() {
@@ -204,7 +209,8 @@ impl SalinApp {
             workers: Vec::new(),
             started_at: None,
             clipboard_notice: String::new(),
-            dock: saved_dock,
+            tab: saved.tab,
+            media_view: saved.media_view,
             panel_right: saved.panel_right,
             partial: String::new(),
             speed_ratio: None,
@@ -245,6 +251,7 @@ impl SalinApp {
             minimize_to_tray,
             engine,
             race: None,
+            developer_mode,
         }
     }
 
@@ -429,7 +436,9 @@ impl SalinApp {
             return;
         }
         // [Claude] gemini-test: Gemini needs its API key.
-        let gemini_key = if self.engine == EngineChoice::Whisper {
+        // [Claude] 1.0.11: Automatic is settled here, at Start.
+        let engine = self.active_engine();
+        let gemini_key = if engine == EngineChoice::Whisper {
             None
         } else {
             match gemini::api_key() {
@@ -462,7 +471,7 @@ impl SalinApp {
         self.stop_flag = Some(stop.clone());
         self.pending_audio_tx = Some(audio_tx);
         // [Claude] gemini-test: Gemini alone, or Whisper and Gemini side by side.
-        let (audio_rx, events) = match (self.engine, gemini_key) {
+        let (audio_rx, events) = match (engine, gemini_key) {
             (EngineChoice::Gemini, Some(key)) => {
                 let events = self.events_tx.clone();
                 let thread_stop = stop.clone();
@@ -570,7 +579,21 @@ impl SalinApp {
 
     /// [Claude] gemini-test: Gemini alone needs no Whisper model.
     fn can_start(&self) -> bool {
-        !self.downloading && (self.model_ready || self.engine == EngineChoice::Gemini)
+        !self.downloading && (self.model_ready || self.active_engine() == EngineChoice::Gemini)
+    }
+
+    /// [Claude] 1.0.11: the engine Start runs: Automatic settled from the
+    /// race results (events::automatic), and Race only in developer mode.
+    fn active_engine(&self) -> EngineChoice {
+        match self.engine {
+            EngineChoice::Auto => self.automatic_engine(),
+            EngineChoice::Race if !self.developer_mode => self.automatic_engine(),
+            other => other,
+        }
+    }
+
+    fn automatic_engine(&self) -> EngineChoice {
+        events::automatic(cfg!(feature = "cuda"), self.model_ready, gemini::api_key().is_some())
     }
 
     fn fail_start(&mut self, message: String) {
@@ -585,31 +608,40 @@ impl SalinApp {
     }
 
     /// [Claude] gemini-test: the race's timings so far.
+    /// [Claude] 1.0.11 (Franz): the race gives its answer (the phrase
+    /// measure), and the faster engine can be picked from here.
     fn race_section(&mut self, ui: &mut egui::Ui) {
         controls::section_title(ui, "Race: Whisper vs Gemini");
-        let Some(shared) = self.race.clone() else { return };
+        let Some(shared) = self.race.clone() else {
+            ui.label(RichText::new("Pick Race in Engine and press Start. Both engines then hear the same sound, and Salin works out which one shows the same words sooner. Let it run a few minutes on a video with plenty of talking.").size(10.0).color(theme::muted()));
+            return;
+        };
         let Ok(log) = shared.lock() else { return };
+        let lead = race::phrase_lead(&log);
+        match lead.as_ref().and_then(race::verdict) {
+            Some((winner, text)) => {
+                ui.label(RichText::new(text).size(12.0).strong());
+                let pick = if winner == race::Racer::Whisper { EngineChoice::Whisper } else { EngineChoice::Gemini };
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("Faster on this PC: {}.", winner.name())).size(11.0).color(theme::accent()));
+                    let can = !self.running && !self.starting && self.engine != pick;
+                    if ui.add_enabled(can, egui::Button::new(format!("Use {}", winner.name()))).on_hover_text("Sets Engine to this one (used from the next Start). Stop the race first.").clicked() {
+                        self.engine = pick;
+                    }
+                });
+            }
+            None => {
+                let shared_now = lead.map(|l| l.shared).unwrap_or(0);
+                ui.label(RichText::new(format!("{shared_now} of {} phrases needed for an answer: both engines must show the same words. Keep it running.", race::PHRASES_FOR_VERDICT)).size(11.0).color(theme::muted()));
+            }
+        }
         if let Some(problem) = &log.vad_problem {
             ui.label(RichText::new(problem).size(10.0).color(Color32::from_rgb(230, 170, 60)));
         }
         ui.label(RichText::new(format!("{} stretches of speech so far", log.speech.len())).size(10.0).color(theme::muted()));
-        let shown = |s: Option<race::Stats>| s.map(|s| format!("{:.1} s ({:.1})", s.median, s.p90)).unwrap_or_else(|| "–".to_owned());
-        egui::Grid::new("salin_race_grid").striped(true).num_columns(4).show(ui, |ui| {
-            ui.label("");
-            ui.label(RichText::new("First words").strong());
-            ui.label(RichText::new("Caught up").strong());
-            ui.label(RichText::new("Lines").strong());
-            ui.end_row();
-            for engine in race::Racer::BOTH {
-                let s = race::summary(&log, engine);
-                ui.label(engine.name());
-                ui.label(shown(s.first_words));
-                ui.label(shown(s.caught_up));
-                ui.label(s.lines.to_string());
-                ui.end_row();
-            }
-        });
-        ui.label(RichText::new("First words: speech starts → the engine's first text. Caught up: speech ends → the engine's last text for it. Median, with the time 90 % of stretches stay within in brackets.").size(10.0).color(theme::muted()));
+        let lines: Vec<String> = race::Racer::BOTH.iter().map(|e| format!("{} {}", e.name(), race::summary(&log, *e).lines)).collect();
+        ui.label(RichText::new(format!("Finished lines: {}.", lines.join(", "))).size(10.0).color(theme::muted()));
+        ui.label(RichText::new("How it is measured: every three-word phrase both engines showed (live or finished), and which one showed it first. Speed is not everything: also look at which one reads better.").size(10.0).color(theme::muted()));
         drop(log);
         if ui.button("Save race CSV…").clicked() {
             if let Some(path) = rfd::FileDialog::new().set_file_name("Salin race.csv").add_filter("CSV", &["csv"]).save_file() {
@@ -708,7 +740,7 @@ impl SalinApp {
     /// other half filling the window) pauses its player. The window is never
     /// resized for a tab.
     fn pause_hidden_media(&mut self) {
-        let shown = self.dock.is_shown(PanelTab::Media);
+        let shown = self.tab == MainTab::Media;
         if self.media_was_shown && !shown && !self.voice_page.player.is_paused() {
             if let Err(error) = self.voice_page.player.pause() {
                 self.warning = Some(format!("The VoiceID player could not be paused: {error}"));
@@ -833,26 +865,23 @@ impl SalinApp {
             });
     }
 
-    /// [Claude] 1.0.3: the two halves (Lalim-style dock with two panels) under
-    /// any error or warning.
+    /// [Claude] 1.0.11 (Franz): one page at a time: the tab row, any error
+    /// or warning, then the page in front, filling the window.
     fn show_main(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::panel_fill())).show(ctx, |ui| {
+            tabs::tab_row(ui, &mut self.tab);
             if self.last_error.is_some() || self.warning.is_some() {
                 ui.add_space(4.0);
                 egui::Frame::none().inner_margin(egui::Margin::symmetric(8.0, 0.0)).show(ui, |ui| {
                     self.banners(ui);
                 });
             }
-            let area = ui.available_rect_before_wrap();
-            let overlay_on = self.overlay_enabled();
-            let hidden = move |t: PanelTab| t == PanelTab::Transcript && overlay_on;
-            let mut layout = std::mem::take(&mut self.dock);
-            let moved = dock::dock_ui(ui, &mut layout, area, &hidden, &mut |ui, t, body| self.tab_contents(ui, t, body));
-            self.dock = layout;
-            if moved {
-                self.dock.sanitize();
-            }
-            ui.allocate_rect(area, egui::Sense::hover());
+            let body = ui.available_rect_before_wrap();
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(body).id_salt(("salin_page", self.tab)), |ui| {
+                ui.set_clip_rect(body.intersect(ui.clip_rect()));
+                self.page_contents(ui, body);
+            });
+            ui.allocate_rect(body, egui::Sense::hover());
         });
     }
 
@@ -889,12 +918,12 @@ impl SalinApp {
         }
     }
 
-    /// A scrolling page inside a half (lists and settings), with a margin.
-    fn dock_page(&mut self, ui: &mut egui::Ui, t: PanelTab, body: egui::Rect, add: impl FnOnce(&mut Self, &mut egui::Ui)) {
-        let inner = body.shrink2(Vec2::new(10.0, 6.0));
+    /// A scrolling page with a margin.
+    fn scroll_page(&mut self, ui: &mut egui::Ui, t: MainTab, body: egui::Rect, add: impl FnOnce(&mut Self, &mut egui::Ui)) {
+        let inner = body.shrink2(Vec2::new(12.0, 8.0));
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
             egui::ScrollArea::vertical()
-                .id_salt(("salin_dock_scroll", t))
+                .id_salt(("salin_page_scroll", t))
                 .auto_shrink([false, false])
                 .drag_to_scroll(false)
                 .show(ui, |ui| {
@@ -904,51 +933,69 @@ impl SalinApp {
         });
     }
 
-    /// [Claude] 1.0.3: what each tab shows.
-    fn tab_contents(&mut self, ui: &mut egui::Ui, t: PanelTab, body: egui::Rect) {
-        let mut changed = false;
-        match t {
-            PanelTab::Media => {
+    /// [Claude] 1.0.11 (Franz): what each of the three pages shows.
+    fn page_contents(&mut self, ui: &mut egui::Ui, body: egui::Rect) {
+        match self.tab {
+            MainTab::Live => self.scroll_page(ui, MainTab::Live, body, |app, ui| app.live_page(ui)),
+            MainTab::Media => {
+                if !self.voice_model_ready && matches!(self.media_view, MediaView::People | MediaView::Speakers) {
+                    egui::Frame::none().inner_margin(egui::Margin::symmetric(10.0, 4.0)).show(ui, |ui| self.voiceprint_download_block(ui));
+                }
                 // [Claude] 1.0.6: the song lyrics row under the controls.
                 let media = self.voice_page.media_file();
                 let make_job = self.lyrics_job_maker();
                 let songs = &mut self.songs;
-                changed |= self.voice_page.media_tab(ui, &mut self.voice_store, &self.voice_settings, self.voice_model_ready, &mut |ui| songs.media_row(ui, media.clone(), &make_job));
-            }
-            PanelTab::Songs => self.dock_page(ui, t, body, |app, ui| app.songs.songs_tab(ui)),
-            PanelTab::People => self.dock_page(ui, t, body, |app, ui| {
-                if !app.voice_model_ready {
-                    app.voiceprint_download_block(ui);
+                let changed = self.voice_page.media_tab(ui, &mut self.voice_store, &mut self.voice_settings, self.voice_model_ready, &mut self.media_view, &mut |ui, part| match part {
+                    MediaExtra::LyricsRow => songs.media_row(ui, media.clone(), &make_job),
+                    MediaExtra::Songs => songs.songs_tab(ui),
+                });
+                if changed {
+                    self.save_voice_store();
                 }
-                changed |= app.voice_page.people_tab(ui, &mut app.voice_store, &app.voice_settings, app.voice_model_ready);
-            }),
-            PanelTab::Speakers => self.dock_page(ui, t, body, |app, ui| {
-                if !app.voice_model_ready {
-                    app.voiceprint_download_block(ui);
-                }
-                changed |= app.voice_page.speakers_tab(ui, &mut app.voice_store, &mut app.voice_settings, app.voice_model_ready);
-            }),
-            PanelTab::Map => self.dock_page(ui, t, body, |app, ui| {
-                changed |= app.voice_page.map_tab(ui, &mut app.voice_store, &app.voice_settings);
-            }),
-            PanelTab::Matching => self.dock_page(ui, t, body, |app, ui| {
-                app.voice_page.matching_tab(ui, &app.voice_store, &mut app.voice_settings);
-            }),
-            PanelTab::Translate => self.dock_page(ui, t, body, |app, ui| app.translate_tab(ui)),
-            PanelTab::Overlay => self.dock_page(ui, t, body, |app, ui| app.overlay_tab(ui)),
-            PanelTab::Settings => self.dock_page(ui, t, body, |app, ui| app.settings_tab(ui)),
-            PanelTab::Transcript => {
-                let inner = body.shrink2(Vec2::new(10.0, 6.0));
-                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| self.transcript_tab(ui));
             }
-            PanelTab::Guide => {
-                let inner = body.shrink2(Vec2::new(10.0, 6.0));
+            MainTab::Guide => {
+                let inner = body.shrink2(Vec2::new(12.0, 8.0));
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| guide::show_tab(ui, &mut self.guide));
             }
         }
-        if changed {
-            self.save_voice_store();
+    }
+
+    /// [Claude] 1.0.11 (Franz): the Live page, everything for live
+    /// translation on one page: the transcript, then Translation (Translate,
+    /// language, Engine, Music, Speaker names), Subtitle overlay and App
+    /// (models, tray, developer mode). It was the Translate, Transcript,
+    /// Overlay and Settings tabs.
+    fn live_page(&mut self, ui: &mut egui::Ui) {
+        self.transcript_box(ui);
+        group_title(ui, "Translation");
+        self.translate_tab(ui);
+        group_title(ui, "Subtitle overlay");
+        self.overlay_tab(ui);
+        group_title(ui, "App");
+        self.settings_tab(ui);
+        ui.add_space(12.0);
+    }
+
+    /// The transcript at the top of Live while the overlay is off; a line
+    /// saying where the subtitles are while it is on.
+    fn transcript_box(&mut self, ui: &mut egui::Ui) {
+        controls::section_title(ui, "Transcript");
+        if self.overlay_enabled() {
+            ui.label(RichText::new(format!(
+                "Subtitles show in the overlay over your screen (turn it off under Subtitle overlay to read them here). {} line{} so far; Copy, TXT and SRT below export them.",
+                self.entries.len(),
+                if self.entries.len() == 1 { "" } else { "s" }
+            )).size(10.0).color(theme::muted()));
+            return;
         }
+        let width = ui.available_width();
+        let height = (ui.ctx().screen_rect().height() * 0.35).clamp(140.0, 380.0);
+        egui::Frame::none().fill(theme::field_fill()).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+            ui.allocate_ui_with_layout(Vec2::new(width - 16.0, height), Layout::top_down(Align::Min), |ui| {
+                ui.set_min_size(Vec2::new(width - 16.0, height));
+                self.transcript_tab(ui);
+            });
+        });
     }
 
     /// [Claude] 1.0.6: what Get lyrics needs for a file's sound, or why it
@@ -966,7 +1013,7 @@ impl SalinApp {
         let library = self.songs.library.clone();
         let (mode, manual) = (self.mode, self.manual_language.clone());
         move |samples| {
-            let chosen = chosen.ok_or_else(|| "Install the speech model first (Settings → Engine).".to_owned())?;
+            let chosen = chosen.ok_or_else(|| "Install the speech model first (Live > Engine).".to_owned())?;
             Ok(lyrics::Job {
                 samples,
                 library: library.clone(),
@@ -1006,9 +1053,8 @@ impl SalinApp {
         if !self.model_ready {
             self.model_download_block(ui);
         }
-        let sections = if self.race.is_some() { 5 } else { 4 };
-        controls::flow_sections(ui, "salin_translate", sections, SECTION_WIDTH, |ui, i| match i {
-            4 => self.race_section(ui),
+        controls::flow_sections(ui, "salin_translate", 5, SECTION_WIDTH, |ui, i| match i {
+            4 => self.engine_section(ui),
             0 => {
                 controls::section_title(ui, "Translate");
                 let modes = vec![
@@ -1053,35 +1099,28 @@ impl SalinApp {
                 let large = model::WhisperModel::LargeV3;
                 let writer = if large.is_ready(&self.model_dir) { large.name() } else { self.whisper_model.name() };
                 let isolation = self.voice_page.finder.isolation_ready();
-                let mut notes = vec![format!("Lyrics are written by {writer}{}.", if large.is_ready(&self.model_dir) || self.whisper_model == large { "" } else { " (install Whisper Large-v3 in Settings for better lyrics)" })];
+                let mut notes = vec![format!("Lyrics are written by {writer}{}.", if large.is_ready(&self.model_dir) || self.whisper_model == large { "" } else { " (install Whisper Large-v3 under Engine for better lyrics)" })];
                 if !isolation {
-                    notes.push("Install voice isolation (Speakers tab) so the singing is taken out of the music first; without it Auto only switches on for songs already in the Songs tab.".to_owned());
+                    notes.push("Install voice isolation (Media > Speakers) so the singing is taken out of the music first; without it Auto only switches on for songs already in Media > Songs.".to_owned());
                 }
-                notes.push("Every song is saved in the Songs tab (a small fingerprint and the lines, no sound), recognised the next time it plays and shown in time with it.".to_owned());
+                notes.push("Every song is saved in Media > Songs (a small fingerprint and the lines, no sound), recognised the next time it plays and shown in time with it.".to_owned());
                 ui.label(RichText::new(notes.join(" ")).size(10.0).color(theme::muted()));
             }
             _ => {
                 controls::section_title(ui, "Speaker names (VoiceID)");
-                ui.checkbox(&mut self.voice_settings.enabled, "Name who is speaking").on_hover_text("Adds the VoiceID name to each line. Set people up in the People tab.");
+                ui.checkbox(&mut self.voice_settings.enabled, "Name who is speaking").on_hover_text("Adds the VoiceID name to each line. Set people up in Media > People.");
                 let mut collections: Vec<(Option<u64>, String)> = vec![(None, "All VoiceIDs".to_owned())];
                 collections.extend(self.voice_store.collections.iter().map(|c| (Some(c.id), c.name.clone())));
                 controls::dropdown_row(ui, "salin_translate_collection", "Use", "Only these people are matched. Pick the group you are watching.", &mut self.voice_settings.collection, &collections);
                 let in_use = Matcher::new(&self.voice_store, &self.voice_settings).card_count();
                 let note = if !self.voice_model_ready {
-                    "Open the People tab to download the voiceprint model and add people.".to_owned()
+                    "Open Media > People to download the voiceprint model and add people.".to_owned()
                 } else if in_use == 0 {
-                    "No VoiceIDs with clips yet: add people in the People tab.".to_owned()
+                    "No VoiceIDs with clips yet: add people in Media > People.".to_owned()
                 } else {
                     format!("{in_use} VoiceID{} in use. Changes apply to the next line.", if in_use == 1 { "" } else { "s" })
                 };
                 ui.label(RichText::new(note).size(10.0).color(theme::muted()));
-                if self.overlay_enabled() {
-                    ui.add_space(4.0);
-                    ui.label(RichText::new(format!(
-                        "Subtitles are shown in the overlay. {} lines so far; Copy, TXT and SRT export them.",
-                        self.entries.len()
-                    )).size(10.0).color(theme::muted()));
-                }
             }
         });
     }
@@ -1163,7 +1202,55 @@ impl SalinApp {
         }
     }
 
-    /// [Claude] 1.0.3: its sections sit side by side when the panel is wide.
+    /// [Claude] gemini-test: Whisper, Gemini or both.
+    /// [Claude] 1.0.11: Automatic first; Race only in developer mode.
+    fn engine_section(&mut self, ui: &mut egui::Ui) {
+        controls::section_title(ui, "Engine");
+        let mut engines = vec![
+            (EngineChoice::Auto, "Automatic (fastest for this PC)".to_owned()),
+            (EngineChoice::Whisper, "Whisper (on this PC)".to_owned()),
+            (EngineChoice::Gemini, "Gemini Live Translate (cloud)".to_owned()),
+        ];
+        if self.developer_mode {
+            engines.push((EngineChoice::Race, "Race: both side by side".to_owned()));
+        }
+        ui.add_enabled_ui(!self.running && !self.starting, |ui| {
+            controls::dropdown_row(ui, "salin_engine", "Engine", "Automatic picks the faster engine for this PC (from the Whisper vs Gemini race). Whisper runs on this PC. Gemini sends the PC's audio to Google and needs an API key.", &mut self.engine, &engines);
+        });
+        let active = self.active_engine();
+        if self.engine == EngineChoice::Auto {
+            let why = match (active, cfg!(feature = "cuda")) {
+                (EngineChoice::Whisper, true) => "Automatic uses Whisper: this Salin runs Whisper on an NVIDIA card, where it showed the same words 1.4–1.9 s sooner than Gemini in the race.",
+                (EngineChoice::Whisper, false) => "Automatic uses Whisper: no Gemini API key is set. Without an NVIDIA card Whisper is slow here (about 20 s a line on a laptop processor); set GEMINI_API_KEY and restart Salin to use Gemini (about 1 s).",
+                (_, true) => "Automatic uses Gemini until the Whisper model is installed (with an NVIDIA card Whisper is faster).",
+                _ => "Automatic uses Gemini: without an NVIDIA card it showed words about 1 s after the speech; Whisper on the processor took about 20 s a line.",
+            };
+            ui.label(RichText::new(why).size(10.0).color(theme::muted()));
+        }
+        if active != EngineChoice::Whisper {
+            let key = if gemini::api_key().is_some() { "API key found." } else { "No API key: set GEMINI_API_KEY for your Windows account and restart Salin." };
+            ui.label(RichText::new(format!("Cloud: while it runs, the PC's audio is sent to Google. {key}")).size(10.0).color(Color32::from_rgb(230, 170, 60)));
+        }
+        // [Claude] 1.0.5: the model list.
+        let mut choice = self.whisper_model;
+        let choices: Vec<(model::WhisperModel, String)> = model::WhisperModel::ALL.iter().map(|m| (*m, m.choice_label())).collect();
+        ui.add_enabled_ui(!self.downloading, |ui| {
+            controls::dropdown_row(ui, "salin_whisper_model", "Whisper model", "Large models translate better and need an NVIDIA GPU to keep up. Each model is its own download; switching back does not download again.", &mut choice, &choices);
+        });
+        if choice != self.whisper_model {
+            self.whisper_model = choice;
+            self.model_ready = choice.is_ready(&self.model_dir);
+            if !self.running && !self.starting {
+                self.status = if self.model_ready { "Ready".to_owned() } else { format!("{} needs to be installed", choice.name()) };
+            }
+        }
+        if self.running || self.starting {
+            ui.label(RichText::new("A new engine or model is used the next time you press Start.").size(10.0).color(theme::muted()));
+        }
+    }
+
+    /// [Claude] 1.0.11: the App group on Live (was the Settings tab): models,
+    /// tray and developer mode (with the race).
     fn settings_tab(&mut self, ui: &mut egui::Ui) {
         let row = |ui: &mut egui::Ui, name: &str, value: &str| {
             ui.horizontal(|ui| {
@@ -1173,78 +1260,44 @@ impl SalinApp {
                 });
             });
         };
-        let mut kinds = vec![0, 1];
-        if !self.model_ready {
-            kinds.push(2);
+        let mut kinds = vec![0, 1, 2];
+        if self.developer_mode {
+            kinds.push(3);
         }
-        kinds.push(4);
-        kinds.push(3);
         controls::flow_sections(ui, "salin_settings", kinds.len(), SECTION_WIDTH, |ui, i| match kinds[i] {
             0 => {
-                controls::section_title(ui, "Audio");
-                row(ui, "Source", "System output");
-                row(ui, "Capture", "All PC audio");
-            }
-            1 => {
-                controls::section_title(ui, "Engine");
-                // [Claude] gemini-test: Whisper, Gemini or both.
-                let engines = vec![
-                    (EngineChoice::Whisper, "Whisper (on this PC)".to_owned()),
-                    (EngineChoice::Gemini, "Gemini Live Translate (cloud)".to_owned()),
-                    (EngineChoice::Race, "Race: both side by side".to_owned()),
-                ];
-                ui.add_enabled_ui(!self.running && !self.starting, |ui| {
-                    controls::dropdown_row(ui, "salin_engine", "Engine", "Whisper runs on this PC. Gemini sends the PC's audio to Google and needs an API key. Race runs both on the same audio and times them.", &mut self.engine, &engines);
-                });
-                if self.engine != EngineChoice::Whisper {
-                    let key = if gemini::api_key().is_some() { "API key found." } else { "No API key: set GEMINI_API_KEY for your Windows account and restart Salin." };
-                    ui.label(RichText::new(format!("Cloud: while it runs, the PC's audio is sent to Google. {key}")).size(10.0).color(Color32::from_rgb(230, 170, 60)));
-                }
-                // [Claude] 1.0.5: the model list.
-                let mut choice = self.whisper_model;
-                let choices: Vec<(model::WhisperModel, String)> = model::WhisperModel::ALL.iter().map(|m| (*m, m.choice_label())).collect();
-                ui.add_enabled_ui(!self.downloading, |ui| {
-                    controls::dropdown_row(ui, "salin_whisper_model", "Model", "Large models translate better and need an NVIDIA GPU to keep up. Each model is its own download; switching back does not download again.", &mut choice, &choices);
-                });
-                if choice != self.whisper_model {
-                    self.whisper_model = choice;
-                    self.model_ready = choice.is_ready(&self.model_dir);
-                    if !self.running && !self.starting {
-                        self.status = if self.model_ready { "Ready".to_owned() } else { format!("{} needs to be installed", choice.name()) };
-                    }
-                }
-                if self.running || self.starting {
-                    ui.label(RichText::new("A new model is used the next time you press Start.").size(10.0).color(theme::muted()));
-                }
+                controls::section_title(ui, "Audio and models");
+                row(ui, "Source", "All PC sound (system output)");
                 let backend = if self.running || self.starting { self.backend.clone() } else { "Auto".to_owned() };
                 row(ui, "Device", &backend);
-                row(ui, "Model file", if self.model_ready { "Installed" } else { "Not installed" });
+                row(ui, "Whisper model", if self.model_ready { "Installed" } else { "Not installed" });
                 row(ui, "VoiceID model", if self.voice_model_ready { "Installed (runs on the CPU)" } else { "Not installed" });
                 // [Claude] 1.0.1: Find speakers and voice isolation models.
-                row(ui, "Speaker finding", if self.voice_page.finder.segmentation_ready() { "Installed (runs on the CPU)" } else { "Not installed (Speakers tab)" });
-                row(ui, "Voice isolation", if self.voice_page.finder.isolation_ready() { "Installed (runs on the CPU)" } else { "Not installed (Speakers tab)" });
+                row(ui, "Speaker finding", if self.voice_page.finder.segmentation_ready() { "Installed (runs on the CPU)" } else { "Not installed (Media > Speakers)" });
+                row(ui, "Voice isolation", if self.voice_page.finder.isolation_ready() { "Installed (runs on the CPU)" } else { "Not installed (Media > Speakers)" });
                 let cards = self.voice_store.cards.len();
                 row(ui, "VoiceIDs", &format!("{cards} card{}, {} collection{}", if cards == 1 { "" } else { "s" }, self.voice_store.collections.len(), if self.voice_store.collections.len() == 1 { "" } else { "s" }));
             }
-            2 => self.model_download_block(ui),
-            4 => {
+            1 => {
                 // [Claude] 1.0.9: the tray icon.
                 controls::section_title(ui, "Tray");
                 ui.checkbox(&mut self.minimize_to_tray, "Minimize to the tray")
                     .on_hover_text("Minimizing takes Salin off the taskbar; it keeps translating.");
                 ui.label(RichText::new("Click Salin's icon by the clock for Live translate on/off and Show full app. Right-click it to close Salin completely.").size(10.0).color(theme::muted()));
-            }
-            _ => {
-                controls::section_title(ui, "Layout");
-                ui.label(RichText::new("Drag a tab to the other half, or right-click it to move it. Double-click a tab to let its half fill the window. Closed tabs wait in the + menu.").size(10.0).color(theme::muted()));
-                if ui.button("Reset layout").on_hover_text("Media on the left, everything else on the right, as Salin starts.").clicked() {
-                    self.dock = DockState::default();
-                }
                 ui.add_space(6.0);
-                ui.label(RichText::new(if self.engine == EngineChoice::Whisper { "Local processing · No cloud API" } else { "Cloud engine chosen · audio goes to Google" }).size(10.0).color(theme::muted()));
-                ui.label(RichText::new("Audio is processed on this PC and is not uploaded.").size(10.0).color(theme::muted()));
+                let cloud = self.active_engine() != EngineChoice::Whisper;
+                ui.label(RichText::new(if cloud { "Cloud engine in use: the PC's audio goes to Google while it runs." } else { "Local processing: audio is processed on this PC and is not uploaded." }).size(10.0).color(theme::muted()));
                 ui.label(RichText::new(concat!("SALIN ", env!("CARGO_PKG_VERSION"), " · WINDOWS")).size(9.0).color(theme::muted()));
             }
+            2 => {
+                // [Claude] 1.0.11 (Franz): the race lives under developer mode.
+                controls::section_title(ui, "Developer");
+                if ui.checkbox(&mut self.developer_mode, "Developer mode").on_hover_text("Shows the Whisper vs Gemini race: Race in Engine, and its results here.").changed() && !self.developer_mode && self.engine == EngineChoice::Race {
+                    self.engine = EngineChoice::Auto;
+                }
+                ui.label(RichText::new("Adds Race to Engine (Whisper and Gemini on the same sound) and shows which one is faster on this PC.").size(10.0).color(theme::muted()));
+            }
+            _ => self.race_section(ui),
         });
     }
 
@@ -1296,7 +1349,7 @@ impl SalinApp {
         }
         let closed = self.overlay.lock().map(|mut overlay| overlay.take_closed_by_user()).unwrap_or(false);
         if closed {
-            self.status = "Subtitle overlay hidden; turn it back on in the Overlay tab".to_owned();
+            self.status = "Subtitle overlay hidden; turn it back on in Live > Subtitle overlay".to_owned();
         }
     }
 
@@ -1316,10 +1369,12 @@ impl SalinApp {
             whisper_model: self.whisper_model,
             window_size: self.window_size,
             window_maximized: self.window_maximized,
-            dock: self.dock.clone(),
+            tab: self.tab,
+            media_view: self.media_view,
             music: self.music_switch,
             minimize_to_tray: self.minimize_to_tray,
             engine: self.engine,
+            developer_mode: self.developer_mode,
         }
     }
 
@@ -1418,7 +1473,8 @@ impl eframe::App for SalinApp {
         self.show_top_bar(ctx);
         self.show_bottom_bar(ctx);
         // [Claude] 1.0.3: the VoiceID work and keys run whichever tabs show.
-        let keys = voiceid_page::Keys { media: self.dock.is_shown(PanelTab::Media), people: self.dock.is_shown(PanelTab::People) };
+        let media = self.tab == MainTab::Media;
+        let keys = voiceid_page::Keys { media, people: media && self.media_view == MediaView::People };
         if self.voice_page.tick(ctx, &mut self.voice_store, &mut self.voice_settings, keys) {
             self.save_voice_store();
         }
@@ -1428,10 +1484,10 @@ impl eframe::App for SalinApp {
         }
         self.show_main(ctx);
         if std::mem::take(&mut self.voice_page.show_speakers) {
-            self.dock.reveal(PanelTab::Speakers);
+            self.media_view = MediaView::Speakers;
         }
         if std::mem::take(&mut self.voice_page.show_people) {
-            self.dock.reveal(PanelTab::People);
+            self.media_view = MediaView::People;
         }
         self.pause_hidden_media();
         self.track_window(ctx);
@@ -1502,6 +1558,15 @@ fn main_window(frame: &eframe::Frame) -> isize {
     }
 }
 
+/// [Claude] 1.0.11: a heading over a group of sections on the Live page.
+fn group_title(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(10.0);
+    ui.label(RichText::new(title).size(15.0).strong());
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, theme::accent().gamma_multiply(0.5));
+    ui.add_space(6.0);
+}
+
 fn title_case(value: &str) -> String {
     let mut chars = value.chars();
     match chars.next() {
@@ -1527,42 +1592,52 @@ fn elapsed_label(value: Duration) -> String {
 mod tests {
     use super::*;
 
-    /// [Claude] 1.0.3: the whole window off screen: every tab at the front of
-    /// each panel in turn (1.0.4: both quarters, then the half; with the half
-    /// on the left and on the right), at a desktop, a maximized and the
+    /// [Claude] 1.0.3: the whole window off screen. [Claude] 1.0.11: each
+    /// of the three pages, every part under Media, with developer mode off
+    /// and on and the overlay on and off, at a desktop, a maximized and the
     /// smallest window. Nothing panics and nothing is wider than the window.
     #[test]
-    fn every_tab_draws_in_both_halves_headless() {
+    fn every_page_draws_headless() {
         let dir = std::env::temp_dir().join(format!("salin-app-test-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("models")).unwrap();
         let mut app = SalinApp::new(dir.clone());
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let mut time = 0.0;
-        for (half, half_right) in [(1, false), (2, false), (0, false), (2, true), (0, true)] {
-            app.dock.half_right = half_right;
-            for tab in dock::ALL_TABS {
-                app.dock.move_to(tab, half, None);
+        let mut pages: Vec<(MainTab, MediaView)> = vec![(MainTab::Live, MediaView::People), (MainTab::Guide, MediaView::People)];
+        pages.extend(MediaView::ALL.iter().map(|(v, _, _)| (MainTab::Media, *v)));
+        for developer in [false, true] {
+            app.developer_mode = developer;
+            if let Ok(mut overlay) = app.overlay.lock() {
+                overlay.settings.enabled = !developer;
+            }
+            for (tab, view) in &pages {
+                app.tab = *tab;
+                app.media_view = *view;
                 for size in [Vec2::new(1280.0, 800.0), Vec2::new(1920.0, 1080.0), Vec2::new(760.0, 480.0)] {
                     for frame in 0..3 {
                         time += 0.05;
                         let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), time: Some(time), ..Default::default() };
-                        let output = ctx.run(input, |ctx| {
+                        let _ = ctx.run(input, |ctx| {
                             app.show_top_bar(ctx);
                             app.show_bottom_bar(ctx);
                             app.show_main(ctx);
                         });
-                        let _ = output;
                         // used_rect is the frame before's, so look after the first.
                         let used = ctx.used_rect();
                         if frame > 0 && used.right().is_finite() {
-                            assert!(used.right() <= size.x + 1.0, "{tab:?} in half {half} at {size:?} reaches {}", used.right());
+                            assert!(used.right() <= size.x + 1.0, "{tab:?}/{view:?} at {size:?} reaches {}", used.right());
                         }
                     }
                 }
             }
         }
-        app.dock = DockState::default();
+        // Race is only offered in developer mode; a saved Race outside it runs Automatic.
+        app.developer_mode = false;
+        app.engine = EngineChoice::Race;
+        assert_ne!(app.active_engine(), EngineChoice::Race);
+        app.developer_mode = true;
+        assert_eq!(app.active_engine(), EngineChoice::Race);
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
     }

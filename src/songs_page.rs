@@ -186,7 +186,7 @@ impl SongsPage {
                 None => {
                     let job = make_job(samples.clone());
                     let hint = match &job {
-                        Ok(_) => "Read the whole song in the background (no need to play it): takes the singing out of the music, writes out every line several times and keeps the wording heard most often. Saved to the Songs tab.".to_owned(),
+                        Ok(_) => "Read the whole song in the background (no need to play it): takes the singing out of the music, writes out every line several times and keeps the wording heard most often. Saved to Media > Songs.".to_owned(),
                         Err(why) => why.clone(),
                     };
                     let can = job.is_ok();
@@ -304,7 +304,7 @@ impl SongsPage {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("No songs yet").size(14.0).strong());
-                ui.label(RichText::new("Set Music to On or Auto in the Translate tab and play a song, or open a song under Media and press Get lyrics.").size(11.0).color(theme::muted()));
+                ui.label(RichText::new("Set Music to On or Auto in the Live tab and play a song, or open a song under Media and press Get lyrics.").size(11.0).color(theme::muted()));
             });
             return;
         }

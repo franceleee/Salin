@@ -99,7 +99,7 @@ pub fn run(job: Job, cancel: &AtomicBool, progress: &mut dyn FnMut(&str, f32)) -
         let mut isolator = VoiceIsolator::load(vocals_path, music_path)?;
         isolator.isolate(&samples, cancel, &mut |p| progress("Taking the singing out of the music", p))?
     } else {
-        notes.push("Voice isolation is not installed (Speakers tab), so the lines were written out with the music in.".to_owned());
+        notes.push("Voice isolation is not installed (Media > Speakers), so the lines were written out with the music in.".to_owned());
         samples.to_vec()
     };
     check(cancel)?;

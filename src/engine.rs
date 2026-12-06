@@ -491,7 +491,7 @@ impl MusicWorker {
                     Err(error) => self.report(format!("Music mode could not load voice isolation, so songs are written out with the music in: {error}"), events),
                 }
             } else {
-                self.report("Voice isolation is not installed (Speakers tab), so Music mode writes songs out with the music in, and Auto only switches on for songs already in the library.".to_owned(), events);
+                self.report("Voice isolation is not installed (Media > Speakers), so Music mode writes songs out with the music in, and Auto only switches on for songs already in the library.".to_owned(), events);
             }
         }
         self.isolator.as_mut()

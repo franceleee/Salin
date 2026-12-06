@@ -116,6 +116,66 @@ pub fn summary(log: &RaceLog, engine: Racer) -> EngineSummary {
     EngineSummary { first_words: stats(first), caught_up: stats(caught), lines: mine.iter().filter(|t| t.finished).count() }
 }
 
+/// [Claude] 1.0.11 (Franz: build the race results into the feature): the
+/// measure that gave the answer on the desktop. Every three-word phrase is
+/// looked up in both engines' text (live and finished lines); for each
+/// phrase both engines showed, how much later Gemini showed it than
+/// Whisper. "First words" and "Caught up" did not compare like with like:
+/// Gemini keeps one line open across pauses, and Whisper's live line counts
+/// junk words as first words.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PhraseLead {
+    /// Phrases both engines showed.
+    pub shared: usize,
+    /// Median of (Gemini's time − Whisper's time), in seconds: above 0 means
+    /// Whisper was sooner.
+    pub gemini_later: f32,
+    /// Phrases Gemini showed first.
+    pub gemini_first: usize,
+}
+
+/// Fewer shared phrases than this give no verdict (too few to trust).
+pub const PHRASES_FOR_VERDICT: usize = 20;
+
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .map(|w| w.to_lowercase())
+        .collect()
+}
+
+pub fn phrase_lead(log: &RaceLog) -> Option<PhraseLead> {
+    use std::collections::HashMap;
+    let mut first: [HashMap<String, Instant>; 2] = [HashMap::new(), HashMap::new()];
+    for t in &log.texts {
+        let w = words(&t.text);
+        for phrase in w.windows(3) {
+            first[t.engine as usize].entry(phrase.join(" ")).or_insert(t.at);
+        }
+    }
+    let secs = |a: Instant, b: Instant| if a >= b { a.duration_since(b).as_secs_f32() } else { -b.duration_since(a).as_secs_f32() };
+    let mut later: Vec<f32> = first[0].iter().filter_map(|(phrase, whisper)| first[1].get(phrase).map(|gemini| secs(*gemini, *whisper))).collect();
+    if later.is_empty() {
+        return None;
+    }
+    let gemini_first = later.iter().filter(|d| **d < 0.0).count();
+    later.sort_by(|a, b| a.total_cmp(b));
+    let n = later.len();
+    let median = if n % 2 == 1 { later[n / 2] } else { (later[n / 2 - 1] + later[n / 2]) / 2.0 };
+    Some(PhraseLead { shared: n, gemini_later: median, gemini_first })
+}
+
+/// The faster engine and the sentence that says so; None until enough
+/// phrases were shared.
+pub fn verdict(lead: &PhraseLead) -> Option<(Racer, String)> {
+    if lead.shared < PHRASES_FOR_VERDICT {
+        return None;
+    }
+    let (winner, by) = if lead.gemini_later >= 0.0 { (Racer::Whisper, lead.gemini_later) } else { (Racer::Gemini, -lead.gemini_later) };
+    let first = if winner == Racer::Gemini { lead.gemini_first } else { lead.shared - lead.gemini_first };
+    Some((winner, format!("{} showed the same words {by:.1} s sooner (median of {} phrases both showed; first on {first} of them).", winner.name(), lead.shared)))
+}
+
 /// Everything recorded, one row per event, seconds from the start.
 pub fn csv(log: &RaceLog) -> String {
     let at = |i: Instant| i.saturating_duration_since(log.t0).as_secs_f64();
@@ -138,6 +198,9 @@ pub fn csv(log: &RaceLog) -> String {
         let s = summary(log, engine);
         let f = |s: Option<Stats>| s.map(|s| format!("median {:.2} s / 90% {:.2} s / {} stretches", s.median, s.p90, s.count)).unwrap_or_else(|| "no data".to_owned());
         out.push_str(&format!(",summary,{},\"first words {}; caught up {}; {} lines\"\r\n", engine.name(), f(s.first_words), f(s.caught_up), s.lines));
+    }
+    if let Some(lead) = phrase_lead(log) {
+        out.push_str(&format!(",summary,phrases,\"{} phrases in both; Gemini later by a median of {:.2} s; Gemini first on {}\"\r\n", lead.shared, lead.gemini_later, lead.gemini_first));
     }
     out
 }
@@ -293,6 +356,33 @@ mod tests {
         let table = csv(&log);
         assert!(table.contains("Gemini,first live"));
         assert!(table.contains("summary,Whisper"));
+    }
+
+    /// [Claude] 1.0.11: the phrase measure, on lines like the desktop race's.
+    #[test]
+    fn phrases_say_which_engine_was_sooner() {
+        let t0 = Instant::now();
+        let s = |x: f32| t0 + Duration::from_secs_f32(x);
+        let mut log = RaceLog::new(t0);
+        // Whisper's live line grows, then the line is finished.
+        log.text(Racer::Whisper, s(18.0), "How could", false);
+        log.text(Racer::Whisper, s(19.2), "How could you dispute that", false);
+        log.text(Racer::Whisper, s(20.0), "How could you dispute that?", true);
+        // Gemini's line grows word by word, 1.6 s behind.
+        log.text(Racer::Gemini, s(20.0), "How could you", false);
+        log.text(Racer::Gemini, s(20.8), "How could you dispute that", false);
+        let lead = phrase_lead(&log).unwrap();
+        assert_eq!(lead.shared, 3, "how could you / could you dispute / you dispute that");
+        assert!((lead.gemini_later - 1.6).abs() < 0.01, "{lead:?}");
+        assert_eq!(lead.gemini_first, 0);
+        assert_eq!(verdict(&lead), None, "three phrases are too few for a verdict");
+        let many = PhraseLead { shared: 55, gemini_later: 1.4, gemini_first: 17 };
+        let (winner, text) = verdict(&many).unwrap();
+        assert_eq!(winner, Racer::Whisper);
+        assert!(text.contains("1.4 s sooner") && text.contains("first on 38 of them"), "{text}");
+        let (winner, _) = verdict(&PhraseLead { shared: 30, gemini_later: -2.0, gemini_first: 25 }).unwrap();
+        assert_eq!(winner, Racer::Gemini);
+        assert!(csv(&log).contains("summary,phrases"));
     }
 
     #[test]
