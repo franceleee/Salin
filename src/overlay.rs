@@ -9,6 +9,14 @@
 //! room than the size the user gave the overlay, the window grows (downwards
 //! near the top of the screen, upwards near the bottom, both ways in the
 //! middle) and shrinks back once the room is no longer needed.
+//!
+//! [Claude] 1.0.12 (Franz): easier to use. The bar along the top has buttons
+//! (A− and A+ for the text size, lock, ✕ to hide); any edge or corner resizes
+//! it; a double-click on the bar puts it back at the bottom centre. With "Hide
+//! the controls until I hover" (on by default) the bar, buttons and edges are
+//! invisible until the mouse is over the overlay. Locked, hovering shows only
+//! the lock, the one place that takes a click; every other click passes
+//! through.
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -40,6 +48,9 @@ pub struct OverlaySettings {
     pub enabled: bool,
     /// Locked: clicks pass through. Unlocked: the top bar moves it, the corner grip resizes it.
     pub locked: bool,
+    /// [Claude] 1.0.12 (Franz): the bar, its buttons and the edges are
+    /// invisible until the mouse is over the overlay (on when missing).
+    pub hide_controls: bool,
     pub show_live_line: bool,
     pub max_lines: u32,
     pub hold_seconds: f32,
@@ -70,6 +81,7 @@ impl Default for OverlaySettings {
         Self {
             enabled: true,
             locked: false,
+            hide_controls: true,
             show_live_line: true,
             max_lines: 2,
             hold_seconds: 7.0,
@@ -189,8 +201,13 @@ mod native {
     const MIN_WIDTH: i32 = 240;
     const MIN_HEIGHT: i32 = 60;
     /// [Claude] 1.0.7: the move bar's height and the resize grip's size at 96 DPI.
-    const BAR_HEIGHT: f32 = 22.0;
+    /// [Claude] 1.0.12: a taller bar for its buttons, and edges that resize.
+    const BAR_HEIGHT: f32 = 30.0;
     const GRIP_SIZE: f32 = 18.0;
+    const EDGE: f32 = 6.0;
+    const BUTTON: f32 = 22.0;
+    /// How far the controls fade in or out per 50 ms tick.
+    const FADE_STEP: f32 = 0.25;
 
     #[derive(Clone, Copy)]
     struct Drag {
@@ -217,6 +234,9 @@ mod native {
         /// The rectangle the overlay last gave its window, to tell the
         /// user's moves and resizes apart from its own growing.
         static LAST_SET: Cell<Option<RECT>> = const { Cell::new(None) };
+        /// [Claude] 1.0.12: how visible the controls are now (0..1), faded
+        /// towards what the mouse asks for.
+        static CONTROLS_ALPHA: Cell<f32> = const { Cell::new(0.0) };
     }
 
     fn wide(text: &str) -> Vec<u16> {
@@ -327,9 +347,32 @@ mod native {
                 return (x as i32, y as i32, w, h);
             }
         }
-        let x = work.left + (work_w - w) / 2;
-        let y = work.bottom - h - (80.0 * scale) as i32;
+        let (x, y) = bottom_centre(work, w, h, scale);
         (x, y, w, h)
+    }
+
+    /// Where a w × h overlay sits at the bottom centre of a work area.
+    fn bottom_centre(work: RECT, w: i32, h: i32, scale: f32) -> (i32, i32) {
+        (work.left + ((work.right - work.left) - w) / 2, work.bottom - h - (80.0 * scale) as i32)
+    }
+
+    /// [Claude] 1.0.12: a double-click on the bar puts the overlay back at the
+    /// bottom centre of the monitor it is on, keeping the size the user gave it.
+    unsafe fn reset_place(hwnd: HWND) {
+        let base = BASE.with(|c| c.get()).unwrap_or_else(|| window_rect(hwnd));
+        let (w, h) = (base.right - base.left, base.bottom - base.top);
+        let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+        let monitor = unsafe { MonitorFromRect(&base, MONITOR_DEFAULTTONEAREST) };
+        if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+            return;
+        }
+        let (x, y) = bottom_centre(info.rcWork, w, h, window_scale(hwnd));
+        let rect = RECT { left: x, top: y, right: x + w, bottom: y + h };
+        unsafe { SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
+        BASE.with(|c| c.set(Some(rect)));
+        LAST_SET.with(|c| c.set(Some(rect)));
+        unsafe { tick(true) };
     }
 
     unsafe fn installed_font_families() -> Vec<String> {
@@ -380,27 +423,99 @@ mod native {
         (BAR_HEIGHT * scale, GRIP_SIZE * scale)
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Handle {
-        Move,
-        Resize,
+    /// [Claude] 1.0.12: the buttons on the bar.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub(super) enum Button {
+        Smaller,
+        Bigger,
+        Lock,
+        Close,
     }
 
-    /// Which handle a screen point is on, if any.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(super) enum Handle {
+        Move,
+        /// Which sides a drag moves.
+        Resize { left: bool, top: bool, right: bool, bottom: bool },
+        Button(Button),
+    }
+
+    /// A rectangle in window pixels.
+    #[derive(Clone, Copy, Debug)]
+    pub(super) struct Area {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    }
+
+    impl Area {
+        fn contains(&self, x: f32, y: f32) -> bool {
+            x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+        }
+    }
+
+    /// [Claude] 1.0.12: the bar's buttons, left to right A−, A+, lock, ✕,
+    /// at its right end. Locked, only the lock (at the same place).
+    pub(super) fn buttons(w: f32, scale: f32, locked: bool) -> Vec<(Button, Area)> {
+        let (bar, _) = handle_sizes(scale);
+        let size = BUTTON * scale;
+        let gap = 4.0 * scale;
+        let y = (bar - size) / 2.0;
+        let order = [Button::Smaller, Button::Bigger, Button::Lock, Button::Close];
+        let right = w - 6.0 * scale;
+        order
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (*b, Area { x: right - (order.len() - i) as f32 * (size + gap) + gap, y, w: size, h: size }))
+            .filter(|(b, _)| !locked || *b == Button::Lock)
+            .collect()
+    }
+
+    /// [Claude] 1.0.12: what a point (window pixels) of a w × h overlay is
+    /// on. Unlocked: the buttons, then the edges and corners (the corners
+    /// grip-sized, the bottom-right grip all of it), then the bar. Locked:
+    /// only the lock.
+    pub(super) fn zone(w: f32, h: f32, scale: f32, locked: bool, x: f32, y: f32) -> Option<Handle> {
+        if x < 0.0 || y < 0.0 || x >= w || y >= h {
+            return None;
+        }
+        if let Some((button, _)) = buttons(w, scale, locked).into_iter().find(|(_, area)| area.contains(x, y)) {
+            return Some(Handle::Button(button));
+        }
+        if locked {
+            return None;
+        }
+        let (bar, grip) = handle_sizes(scale);
+        let edge = EDGE * scale;
+        let (near_l, near_r, near_t, near_b) = (x < edge, x >= w - edge, y < edge, y >= h - edge);
+        let (in_l, in_r, in_t, in_b) = (x < grip, x >= w - grip, y < grip, y >= h - grip);
+        if in_r && in_b {
+            return Some(Handle::Resize { left: false, top: false, right: true, bottom: true });
+        }
+        let side = near_l || near_r;
+        let end = near_t || near_b;
+        let (left, right, top, bottom) = (near_l || (end && in_l), near_r || (end && in_r), near_t || (side && in_t), near_b || (side && in_b));
+        if left || right || top || bottom {
+            return Some(Handle::Resize { left, top, right, bottom });
+        }
+        if y < bar {
+            return Some(Handle::Move);
+        }
+        None
+    }
+
+    /// What a screen point is on, if anything.
     fn handle_at(hwnd: HWND, point: POINT) -> Option<Handle> {
         let rect = window_rect(hwnd);
-        let (bar, grip) = handle_sizes(window_scale(hwnd));
         let (x, y) = ((point.x - rect.left) as f32, (point.y - rect.top) as f32);
         let (w, h) = ((rect.right - rect.left) as f32, (rect.bottom - rect.top) as f32);
-        if x < 0.0 || y < 0.0 || x >= w || y >= h {
-            None
-        } else if x >= w - grip && y >= h - grip {
-            Some(Handle::Resize)
-        } else if y < bar {
-            Some(Handle::Move)
-        } else {
-            None
-        }
+        zone(w, h, window_scale(hwnd), is_locked(), x, y)
+    }
+
+    fn inside(hwnd: HWND, point: POINT) -> bool {
+        let rect = window_rect(hwnd);
+        point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
     }
 
     fn dragging() -> bool {
@@ -411,6 +526,28 @@ mod native {
         shared().and_then(|s| s.lock().ok().map(|state| state.settings.locked)).unwrap_or(false)
     }
 
+    /// [Claude] 1.0.12: a click on one of the bar's buttons.
+    unsafe fn press(hwnd: HWND, button: Button) {
+        let Some(shared) = shared() else { return };
+        if let Ok(mut state) = shared.lock() {
+            let s = &mut state.settings;
+            match button {
+                Button::Smaller => s.text_size = (s.text_size - 2.0).round().clamp(12.0, 96.0),
+                Button::Bigger => s.text_size = (s.text_size + 2.0).round().clamp(12.0, 96.0),
+                Button::Lock => s.locked = !s.locked,
+                Button::Close => {
+                    s.enabled = false;
+                    state.closed_by_user = true;
+                }
+            }
+        }
+        if button == Button::Close {
+            unsafe { ShowWindow(hwnd, SW_HIDE) };
+        } else {
+            unsafe { tick(true) };
+        }
+    }
+
     unsafe extern "system" fn window_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         match message {
             WM_TIMER => {
@@ -419,27 +556,47 @@ mod native {
             }
             WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
             WM_NCHITTEST => {
-                if is_locked() {
-                    return HT_TRANSPARENT;
-                }
                 let point = POINT { x: (lparam & 0xFFFF) as i16 as i32, y: ((lparam >> 16) & 0xFFFF) as i16 as i32 };
                 match handle_at(hwnd, point) {
                     Some(Handle::Move) => HTCAPTION as LRESULT,
-                    Some(Handle::Resize) => HTCLIENT as LRESULT,
+                    Some(_) => HTCLIENT as LRESULT,
                     None => HT_TRANSPARENT,
                 }
             }
             WM_SETCURSOR => {
-                let shape = if handle_at(hwnd, cursor()) == Some(Handle::Resize) { IDC_SIZENWSE } else { IDC_SIZEALL };
+                let shape = match handle_at(hwnd, cursor()) {
+                    Some(Handle::Button(_)) => IDC_HAND,
+                    Some(Handle::Resize { left, top, right, bottom }) => {
+                        if (left && top) || (right && bottom) {
+                            IDC_SIZENWSE
+                        } else if (right && top) || (left && bottom) {
+                            IDC_SIZENESW
+                        } else if left || right {
+                            IDC_SIZEWE
+                        } else {
+                            IDC_SIZENS
+                        }
+                    }
+                    Some(Handle::Move) => IDC_SIZEALL,
+                    None => IDC_ARROW,
+                };
                 unsafe { SetCursor(LoadCursorW(std::ptr::null_mut(), shape)) };
                 1
             }
             WM_LBUTTONDOWN => {
                 let point = cursor();
-                if handle_at(hwnd, point) == Some(Handle::Resize) {
-                    DRAG.with(|d| d.set(Some(Drag { cursor: point, rect: window_rect(hwnd), left: false, top: false, right: true, bottom: true })));
-                    unsafe { SetCapture(hwnd) };
+                match handle_at(hwnd, point) {
+                    Some(Handle::Resize { left, top, right, bottom }) => {
+                        DRAG.with(|d| d.set(Some(Drag { cursor: point, rect: window_rect(hwnd), left, top, right, bottom })));
+                        unsafe { SetCapture(hwnd) };
+                    }
+                    Some(Handle::Button(button)) => unsafe { press(hwnd, button) },
+                    _ => {}
                 }
+                0
+            }
+            WM_NCLBUTTONDBLCLK if wparam == HTCAPTION as WPARAM => {
+                unsafe { reset_place(hwnd) };
                 0
             }
             WM_CAPTURECHANGED => {
@@ -549,8 +706,10 @@ mod native {
         // the mouse. HTTRANSPARENT passes clicks only to windows of this thread,
         // so the window is made click-through (WS_EX_TRANSPARENT) except while
         // the cursor is on a handle or a move or resize is under way.
+        // [Claude] 1.0.12: locked, only the lock button catches the mouse.
         let point = cursor();
-        let hovered = !settings.locked && (dragging() || handle_at(hwnd, point).is_some());
+        let over = handle_at(hwnd, point);
+        let hovered = dragging() || over.is_some();
         let style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
         let wanted = if hovered { style & !(WS_EX_TRANSPARENT as isize) } else { style | WS_EX_TRANSPARENT as isize };
         if wanted != style {
@@ -564,12 +723,29 @@ mod native {
             LAST_TOPMOST.with(|cell| cell.set(Some(Instant::now())));
         }
 
+        // [Claude] 1.0.12: how visible the controls should be. With "hide
+        // until I hover" (and always while locked) they show only while the
+        // mouse is over the overlay; otherwise unlocked they always show,
+        // brighter on a handle. They fade in and out.
+        let target = controls_target(&settings, dragging() || inside(hwnd, point), hovered);
+        let alpha = CONTROLS_ALPHA.with(|cell| {
+            let now = cell.get();
+            let next = if (target - now).abs() <= FADE_STEP { target } else { now + FADE_STEP * (target - now).signum() };
+            cell.set(next);
+            next
+        });
+        let hot = match over {
+            Some(Handle::Button(button)) => Some(button),
+            _ => None,
+        };
+        let controls = Controls { alpha, hot };
+
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let mut hasher = DefaultHasher::new();
         format!("{settings:?}").hash(&mut hasher);
         finals.hash(&mut hasher);
         partial.hash(&mut hasher);
-        (base.left, base.top, base.right, base.bottom, hovered, dpi).hash(&mut hasher);
+        (base.left, base.top, base.right, base.bottom, (alpha * 100.0).round() as i32, hot, dpi).hash(&mut hasher);
         let signature = hasher.finish();
         if !force && visible && LAST_SIGNATURE.with(|cell| cell.get()) == signature {
             return;
@@ -585,7 +761,7 @@ mod native {
         };
         LAST_SET.with(|cell| cell.set(Some(target)));
         let origin = POINT { x: target.left, y: target.top };
-        unsafe { render(hwnd, origin, target.right - target.left, target.bottom - target.top, scale, &settings, &finals, partial.as_deref(), hovered) };
+        unsafe { render(hwnd, origin, target.right - target.left, target.bottom - target.top, scale, &settings, &finals, partial.as_deref(), controls) };
         if !visible {
             unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
         }
@@ -664,13 +840,13 @@ mod native {
             unsafe { GdipDeletePath(line.path) };
         }
         let Some(top) = top else { return 0 };
-        let bar = if s.locked { 0.0 } else { handle_sizes(scale).0 };
+        let bar = if reserves_bar(s) { handle_sizes(scale).0 } else { 0.0 };
         (-top + 10.0 * scale + bar).ceil() as i32
     }
 
     /// Renders into memory (premultiplied BGRA) without a window; for the preview test.
     #[cfg(test)]
-    pub fn preview(w: i32, h: i32, settings: &OverlaySettings, finals: &[super::ShownLine], partial: Option<&str>) -> Vec<u8> {
+    pub fn preview(w: i32, h: i32, settings: &OverlaySettings, finals: &[super::ShownLine], partial: Option<&str>, controls: bool) -> Vec<u8> {
         let mut pixels = vec![0u8; (w * h * 4) as usize];
         unsafe {
             let mut token = 0usize;
@@ -682,7 +858,8 @@ mod native {
             GdipGetImageGraphicsContext(bitmap as *mut GpImage, &mut graphics);
             GdipGraphicsClear(graphics, 0);
             GdipSetSmoothingMode(graphics, SmoothingModeAntiAlias);
-            draw(graphics, w as f32, h as f32, 1.0, settings, finals, partial, false);
+            let controls = Controls { alpha: if controls { 0.85 } else { 0.0 }, hot: None };
+            draw(graphics, w as f32, h as f32, 1.0, settings, finals, partial, controls);
             GdipDeleteGraphics(graphics);
             GdipDisposeImage(bitmap as *mut GpImage);
         }
@@ -701,7 +878,7 @@ mod native {
     }
 
     #[allow(clippy::too_many_arguments)]
-    unsafe fn render(hwnd: HWND, origin: POINT, w: i32, h: i32, scale: f32, settings: &OverlaySettings, finals: &[super::ShownLine], partial: Option<&str>, hovered: bool) {
+    unsafe fn render(hwnd: HWND, origin: POINT, w: i32, h: i32, scale: f32, settings: &OverlaySettings, finals: &[super::ShownLine], partial: Option<&str>, controls: Controls) {
         if w <= 0 || h <= 0 {
             return;
         }
@@ -735,7 +912,7 @@ mod native {
             unsafe {
                 GdipGraphicsClear(graphics, 0);
                 GdipSetSmoothingMode(graphics, SmoothingModeAntiAlias);
-                draw(graphics, w as f32, h as f32, scale, settings, finals, partial, hovered);
+                draw(graphics, w as f32, h as f32, scale, settings, finals, partial, controls);
                 GdipDeleteGraphics(graphics);
             }
         }
@@ -840,31 +1017,148 @@ mod native {
     }
 
     #[allow(clippy::too_many_arguments)]
-    unsafe fn draw(graphics: *mut GpGraphics, w: f32, h: f32, scale: f32, s: &OverlaySettings, finals: &[super::ShownLine], partial: Option<&str>, hovered: bool) {
+    /// [Claude] 1.0.12: how visible the controls are and the button under the mouse.
+    #[derive(Clone, Copy)]
+    struct Controls {
+        alpha: f32,
+        hot: Option<Button>,
+    }
+
+    /// [Claude] 1.0.12: the lines keep clear of the bar only while it always
+    /// shows; when it shows only on hover it is drawn over them.
+    fn reserves_bar(s: &OverlaySettings) -> bool {
+        !s.locked && !s.hide_controls
+    }
+
+    /// How visible the controls should be: `over` is the mouse over the
+    /// overlay, `on_handle` over something it can click or drag.
+    fn controls_target(s: &OverlaySettings, over: bool, on_handle: bool) -> f32 {
+        if s.locked || s.hide_controls {
+            if over { 0.85 } else { 0.0 }
+        } else if on_handle {
+            0.85
+        } else {
+            0.6
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw(graphics: *mut GpGraphics, w: f32, h: f32, scale: f32, s: &OverlaySettings, finals: &[super::ShownLine], partial: Option<&str>, controls: Controls) {
         unsafe { draw_lines(graphics, w, h, scale, s, finals, partial) };
-        if !s.locked {
-            unsafe { draw_handles(graphics, w, h, scale, hovered) };
+        if controls.alpha > 0.01 {
+            unsafe { draw_controls(graphics, w, h, scale, s.locked, controls) };
+        }
+    }
+
+    unsafe fn pen(color: u32, width: f32) -> *mut GpPen {
+        let mut pen = std::ptr::null_mut();
+        unsafe {
+            GdipCreatePen1(color, width, UnitPixel, &mut pen);
+            GdipSetPenLineJoin(pen, LineJoinRound);
+            GdipSetPenStartCap(pen, LineCapRound);
+            GdipSetPenEndCap(pen, LineCapRound);
+        }
+        pen
+    }
+
+    /// Text centred in an area (the A of A− and A+).
+    unsafe fn draw_label(graphics: *mut GpGraphics, text: &str, area: Area, em: f32, color: u32) {
+        unsafe {
+            let family = font_family("Segoe UI");
+            if family.is_null() {
+                return;
+            }
+            let mut format = std::ptr::null_mut();
+            GdipCreateStringFormat(0, 0, &mut format);
+            GdipSetStringFormatAlign(format, StringAlignmentCenter);
+            GdipSetStringFormatLineAlign(format, StringAlignmentCenter);
+            let mut path = std::ptr::null_mut();
+            GdipCreatePath(FillModeWinding, &mut path);
+            let utf16: Vec<u16> = text.encode_utf16().collect();
+            let layout = RectF { X: area.x, Y: area.y, Width: area.w, Height: area.h };
+            GdipAddPathString(path, utf16.as_ptr(), utf16.len() as i32, family, FontStyleBold, em, &layout, format);
+            let mut brush = std::ptr::null_mut();
+            GdipCreateSolidFill(color, &mut brush);
+            GdipFillPath(graphics, brush as *mut GpBrush, path);
+            GdipDeleteBrush(brush as *mut GpBrush);
+            GdipDeletePath(path);
+            GdipDeleteStringFormat(format);
+            GdipDeleteFontFamily(family);
         }
     }
 
     /// [Claude] 1.0.7: the move bar along the top and the resize grip in the
     /// bottom-right corner, drawn over the subtitles so they stay visible.
-    unsafe fn draw_handles(graphics: *mut GpGraphics, w: f32, h: f32, scale: f32, hovered: bool) {
+    /// [Claude] 1.0.12: with the buttons on the bar and a thin frame showing
+    /// the edges that resize it. Locked, only the lock button.
+    unsafe fn draw_controls(graphics: *mut GpGraphics, w: f32, h: f32, scale: f32, locked: bool, controls: Controls) {
         let (bar, grip) = handle_sizes(scale);
-        let alpha = if hovered { 0.85 } else { 0.6 };
+        let alpha = controls.alpha;
         let dark = argb([24, 26, 32], alpha);
         let light = argb([200, 204, 214], alpha);
+        let buttons = buttons(w, scale, locked);
         unsafe {
-            fill_rect(graphics, RectF { X: 0.0, Y: 0.0, Width: w, Height: bar }, dark);
-            // Three dots in the middle of the bar mark it as a handle.
-            let dot = (3.0 * scale).max(2.0);
-            for i in -1..=1 {
-                let x = w / 2.0 + i as f32 * 3.0 * dot - dot / 2.0;
-                fill_rect(graphics, RectF { X: x, Y: (bar - dot) / 2.0, Width: dot, Height: dot }, light);
+            if !locked {
+                fill_rect(graphics, RectF { X: 0.0, Y: 0.0, Width: w, Height: bar }, dark);
+                // Three dots in the middle of the part that moves it.
+                let move_right = buttons.first().map(|(_, a)| a.x).unwrap_or(w);
+                let dot = (3.0 * scale).max(2.0);
+                for i in -1..=1 {
+                    let x = move_right / 2.0 + i as f32 * 3.0 * dot - dot / 2.0;
+                    fill_rect(graphics, RectF { X: x, Y: (bar - dot) / 2.0, Width: dot, Height: dot }, light);
+                }
+                // A frame round the overlay: its edges resize it.
+                let frame = pen(argb([200, 204, 214], alpha * 0.5), scale.max(1.0));
+                let half = scale.max(1.0) / 2.0;
+                GdipDrawRectangle(graphics, frame, half, half, w - 2.0 * half, h - 2.0 * half);
+                GdipDeletePen(frame);
+                fill_rect(graphics, RectF { X: w - grip, Y: h - grip, Width: grip, Height: grip }, dark);
+                let inner = grip * 0.35;
+                fill_rect(graphics, RectF { X: w - inner - 2.0 * scale, Y: h - inner - 2.0 * scale, Width: inner, Height: inner }, light);
             }
-            fill_rect(graphics, RectF { X: w - grip, Y: h - grip, Width: grip, Height: grip }, dark);
-            let inner = grip * 0.35;
-            fill_rect(graphics, RectF { X: w - inner - 2.0 * scale, Y: h - inner - 2.0 * scale, Width: inner, Height: inner }, light);
+            for (button, a) in buttons {
+                let hot = controls.hot == Some(button);
+                let fill = if hot { argb([78, 84, 98], alpha.max(0.85)) } else if locked { argb([24, 26, 32], alpha) } else { argb([44, 48, 58], alpha) };
+                fill_rect(graphics, RectF { X: a.x, Y: a.y, Width: a.w, Height: a.h }, fill);
+                let ink = if hot { argb([255, 255, 255], 1.0_f32.min(alpha + 0.15)) } else { light };
+                let stroke = 1.6 * scale;
+                let (cx, cy) = (a.x + a.w / 2.0, a.y + a.h / 2.0);
+                match button {
+                    Button::Smaller | Button::Bigger => {
+                        let letter = Area { x: a.x, y: a.y, w: a.w * 0.62, h: a.h };
+                        draw_label(graphics, "A", letter, a.h * if button == Button::Bigger { 0.62 } else { 0.48 }, ink);
+                        let p = pen(ink, stroke);
+                        let (sx, sy, r) = (a.x + a.w * 0.76, cy, a.w * 0.13);
+                        GdipDrawLine(graphics, p, sx - r, sy, sx + r, sy);
+                        if button == Button::Bigger {
+                            GdipDrawLine(graphics, p, sx, sy - r, sx, sy + r);
+                        }
+                        GdipDeletePen(p);
+                    }
+                    Button::Close => {
+                        let p = pen(ink, stroke);
+                        let r = a.w * 0.22;
+                        GdipDrawLine(graphics, p, cx - r, cy - r, cx + r, cy + r);
+                        GdipDrawLine(graphics, p, cx - r, cy + r, cx + r, cy - r);
+                        GdipDeletePen(p);
+                    }
+                    Button::Lock => {
+                        // A padlock: closed while locked, its shackle open while not.
+                        let body = RectF { X: cx - a.w * 0.24, Y: cy - a.h * 0.02, Width: a.w * 0.48, Height: a.h * 0.34 };
+                        fill_rect(graphics, body, ink);
+                        let p = pen(ink, stroke);
+                        let sw = a.w * 0.32;
+                        let lift = if locked { 0.0 } else { a.h * 0.12 };
+                        let top = body.Y - a.h * 0.26 - lift;
+                        let sx = cx - sw / 2.0;
+                        GdipDrawArc(graphics, p, sx, top, sw, sw, 180.0, 180.0);
+                        let leg = top + sw / 2.0;
+                        GdipDrawLine(graphics, p, sx, leg, sx, body.Y);
+                        GdipDrawLine(graphics, p, sx + sw, leg, sx + sw, if locked { body.Y } else { leg + a.h * 0.04 });
+                        GdipDeletePen(p);
+                    }
+                }
+            }
         }
     }
 
@@ -919,8 +1213,8 @@ mod native {
         // lines; when even the whole screen height is not enough, the oldest
         // lines that reach past the top are left out (the newest always stays).
         let mut lines = unsafe { layout_all(w, h, scale, s, finals, partial) };
-        // Unlocked, the lines stay clear of the move bar.
-        let bar = if s.locked { 0.0 } else { handle_sizes(scale).0 };
+        // Unlocked, the lines stay clear of the move bar (while it always shows).
+        let bar = if reserves_bar(s) { handle_sizes(scale).0 } else { 0.0 };
         let top_limit = 10.0 * scale + bar;
         if let Some(cut) = lines.iter().skip(1).position(|l| l.rect.Y < top_limit - 0.5) {
             for line in lines.drain(cut + 1..) {
@@ -1011,7 +1305,9 @@ mod tests {
         }
         let width: i32 = std::env::var("SALIN_PREVIEW_W").ok().and_then(|v| v.parse().ok()).unwrap_or(900);
         let height: i32 = std::env::var("SALIN_PREVIEW_H").ok().and_then(|v| v.parse().ok()).unwrap_or(170);
-        let pixels = native::preview(width, height, &settings, &[("Ana: Good evening, and welcome to the news.".to_owned(), Some([255, 138, 128])), ("Heavy rain is expected in the north tonight.".to_owned(), None)], Some("The south stays dry and"));
+        // [Claude] 1.0.12: SALIN_PREVIEW_CONTROLS draws the bar, its buttons and the frame.
+        let controls = std::env::var("SALIN_PREVIEW_CONTROLS").is_ok();
+        let pixels = native::preview(width, height, &settings, &[("Ana: Good evening, and welcome to the news.".to_owned(), Some([255, 138, 128])), ("Heavy rain is expected in the north tonight.".to_owned(), None)], Some("The south stays dry and"), controls);
         // Composite over a checkerboard so transparency is visible.
         let mut bmp = Vec::new();
         let row = (width * 3 + 3) & !3;
@@ -1045,6 +1341,39 @@ mod tests {
         std::fs::write(path, bmp).unwrap();
     }
 
+    /// [Claude] 1.0.12: what each part of the overlay does under the mouse.
+    #[cfg(windows)]
+    #[test]
+    fn overlay_zones() {
+        use native::{zone, Button, Handle};
+        let (w, h) = (900.0, 170.0);
+        // Unlocked: four buttons at the bar's right end, left to right.
+        let buttons = native::buttons(w, 1.0, false);
+        assert_eq!(buttons.iter().map(|(b, _)| *b).collect::<Vec<_>>(), vec![Button::Smaller, Button::Bigger, Button::Lock, Button::Close]);
+        let close = zone(w, h, 1.0, false, w - 15.0, 15.0);
+        assert_eq!(close, Some(Handle::Button(Button::Close)));
+        let lock_x = (0..900).map(|x| x as f32).find(|&x| zone(w, h, 1.0, false, x, 15.0) == Some(Handle::Button(Button::Lock))).unwrap();
+        // The bar moves it; the middle passes clicks through.
+        assert_eq!(zone(w, h, 1.0, false, 300.0, 15.0), Some(Handle::Move));
+        assert_eq!(zone(w, h, 1.0, false, 300.0, 100.0), None);
+        // Edges and corners resize it.
+        assert_eq!(zone(w, h, 1.0, false, 2.0, 100.0), Some(Handle::Resize { left: true, top: false, right: false, bottom: false }));
+        assert_eq!(zone(w, h, 1.0, false, w - 2.0, 100.0), Some(Handle::Resize { left: false, top: false, right: true, bottom: false }));
+        assert_eq!(zone(w, h, 1.0, false, 300.0, h - 2.0), Some(Handle::Resize { left: false, top: false, right: false, bottom: true }));
+        assert_eq!(zone(w, h, 1.0, false, 300.0, 2.0), Some(Handle::Resize { left: false, top: true, right: false, bottom: false }));
+        assert_eq!(zone(w, h, 1.0, false, 2.0, 10.0), Some(Handle::Resize { left: true, top: true, right: false, bottom: false }));
+        assert_eq!(zone(w, h, 1.0, false, w - 10.0, h - 10.0), Some(Handle::Resize { left: false, top: false, right: true, bottom: true }));
+        // Locked: only the lock, at the same place; everything else passes through.
+        assert_eq!(zone(w, h, 1.0, true, lock_x + 2.0, 15.0), Some(Handle::Button(Button::Lock)));
+        assert_eq!(zone(w, h, 1.0, true, w - 15.0, 15.0), None);
+        assert_eq!(zone(w, h, 1.0, true, 300.0, 15.0), None);
+        assert_eq!(zone(w, h, 1.0, true, 2.0, 100.0), None);
+        // At 200 % everything is twice the size.
+        assert_eq!(zone(w * 2.0, h * 2.0, 2.0, false, w * 2.0 - 30.0, 30.0), Some(Handle::Button(Button::Close)));
+        // Outside the window: nothing.
+        assert_eq!(zone(w, h, 1.0, false, -1.0, 15.0), None);
+    }
+
     #[test]
     fn shows_only_the_newest_lines() {
         let mut state = OverlayState::default();
@@ -1076,5 +1405,7 @@ mod tests {
         assert_eq!(loaded.max_lines, 3);
         assert!(loaded.locked);
         assert_eq!(loaded.font_family, "Segoe UI");
+        // [Claude] 1.0.12: older files hide the controls until hovered.
+        assert!(loaded.hide_controls);
     }
 }

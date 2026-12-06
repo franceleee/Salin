@@ -16,18 +16,27 @@ The top bar shows whether Salin is listening (**LIVE**), how loud the sound is, 
 
 ## The window
 
-Salin shows one page at a time. Three tabs across the top pick the page, and the page always fills the window. There are no panels to arrange.
+Salin shows one page at a time. Three tabs across the top pick the page, and the page always fills the window.
+
+**Wide and Narrow** (**Live > App > Window > Layout**). **Wide** is the default:
+- **Live** has two panels side by side: the **Captions** on the left (every line, newest at the bottom) and the settings on the right. While the floating subtitle overlay is on, the subtitles show there instead, so the captions panel goes away and the settings fill the page. Turn the overlay off (or hide it with its **×**) and the captions panel comes back.
+- **Media** has the player on the left (the video, its controls, the timeline and the speaker lanes) and **People**, **Speakers**, **Map**, **Matching** and **Songs** on the right.
+- Drag the line between the two panels to make one wider. **↺** at the top of the line, or a double-click on it, puts it back where it started. Salin remembers where you left it.
+- In a window narrower than 900 px, Wide shows each page in one column, like Narrow.
+- **Guide** is always one panel.
+
+**Narrow** stacks each page in one column:
 
 - **Live** (**Ctrl+1**): everything for live translation, on one page:
   - **Transcript** at the top (while the overlay is off).
   - **Translation**: Translate (mode and language), Detected language, Engine, Music and Speaker names.
   - **Subtitle overlay**: the overlay's text, background, outline and lines.
-  - **App**: audio and models, Tray, and Developer.
+  - **App**: audio and models, Tray, Window (Wide or Narrow) and Developer.
 - **Media** (**Ctrl+2**): the VoiceID player. The video is at the top, and under it are the controls, the timeline, the speaker lanes and Test. Below those, on the same page, a row of buttons picks **People**, **Speakers**, **Map**, **Matching** or **Songs**. Because the cards and the lanes are on one page, you can still drag a piece from a lane onto a person's card.
 - **Guide** (**Ctrl+3**): this guide.
 - When the page is wide, settings spread out into columns side by side. When it is narrow, they stack. Cards fill the width in a grid.
 - Salin never changes the window's size or shape by itself. It opens at the size you left it (maximized if it was), on the tab and Media part you left it on.
-- Before 1.0.11 the window had movable panels and ten tabs. A layout saved by an older Salin is ignored; nothing else in `settings.json` is lost.
+- Before 1.0.11 the window had movable panels and ten tabs; 1.0.11 had only the one-column pages (now **Narrow**). A layout saved by an older Salin is ignored; nothing else in `settings.json` is lost.
 
 ## Tray icon
 
@@ -83,7 +92,10 @@ The overlay is the subtitle window that floats over everything, outside Salin's 
 The overlay's settings are under **Live > Subtitle overlay**.
 
 - **Show overlay** turns it on or off. While it is on, subtitles are shown only there.
-- **Lock**: clicks go through the overlay to the video underneath. Unlock it to move or resize it: drag the dark bar along its top to move it, drag the grip in its bottom-right corner to resize it. Everywhere else, clicks still go through to what is underneath, so the overlay is never in the way. The bar and grip show only while it is unlocked.
+- **Lock**: clicks go through the overlay to the video underneath. Unlock it to move or resize it: drag the dark bar along its top to move it, and drag any edge or corner (or the grip in the bottom-right corner) to resize it. A double-click on the bar puts the overlay back at the bottom centre of its screen. Everywhere else, clicks still go through to what is underneath, so the overlay is never in the way.
+- **Buttons on the bar**, so you don't have to go back to Salin: **A−** and **A+** make the text smaller or bigger, the **lock** locks the overlay, and **×** hides it (turn it back on with **Show subtitles over other windows**).
+- **Hide the controls until I hover** (on at first): the bar, its buttons and the frame are invisible until the mouse is over the overlay, so only the subtitles show. They fade in when you point at the overlay and fade out when you move away. Turn it off to keep the bar showing while the overlay is unlocked.
+- **Unlocking from the overlay**: while it is locked, point at the overlay and a lock button appears in its top-right corner. Click it to unlock. That button is the only part of a locked overlay that takes a click.
 - **Live line** shows the sentence still being spoken, in its own colour. It only appears when the PC is fast enough.
 - **Text**: font (any installed Windows font), size, bold, italic, alignment, colour and opacity.
 - **Background**: a box behind each line, one box behind all lines, or none, with its colour and opacity.
@@ -94,7 +106,7 @@ The overlay's settings are under **Live > Subtitle overlay**.
 
 ## Transcript and exports
 
-- With the overlay off, the **Transcript** at the top of **Live** shows every line with its time and language. With it on, the Transcript says how many lines there are so far.
+- With the overlay off, the **Captions** panel (Wide) or the **Transcript** at the top of **Live** (Narrow) shows every line with its time and language. With it on, Live says how many lines there are so far.
 - **Copy** puts the whole transcript on the clipboard. **TXT** saves it as text, **SRT** as a subtitle file.
 - With VoiceID names on, exported lines start with the person's name, for example `Ana: Thank you.`
 - **Clear** empties the transcript and the overlay.
@@ -315,7 +327,7 @@ On an NVIDIA graphics card, finished lines are worked out with beam search (Whis
 
 Salin's settings are on the **Live** page; there is no separate Settings tab. **App > Audio and models** shows the audio source (the PC's whole sound output), whether the engine runs on the graphics card (CUDA) or the processor (CPU), and which models are installed. **App > Tray** has **Minimize to the tray** (see **Tray icon**). **App > Developer** has developer mode.
 
-Salin remembers the window's size (and whether it was maximized), the tab and Media part you were on, the translation mode, the manual language, the engine, developer mode, every overlay option, the overlay's position and size, the VoiceID matching settings, and whether minimizing goes to the tray. A damaged settings file is copied to `settings.damaged.json` and the defaults are used; Salin says so in the window. The same goes for `voiceid.json`.
+Salin remembers the window's size (and whether it was maximized), the tab and Media part you were on, the layout (Wide or Narrow) and where the dividers are, the translation mode, the manual language, the engine, developer mode, every overlay option, the overlay's position and size, the VoiceID matching settings, and whether minimizing goes to the tray. A damaged settings file is copied to `settings.damaged.json` and the defaults are used; Salin says so in the window. The same goes for `voiceid.json`.
 
 ## Speed
 
@@ -337,7 +349,7 @@ Salin remembers the window's size (and whether it was maximized), the tab and Me
 - **Wrong language**: switch to **Manual language** and pick the language.
 - **Subtitles lag behind**: look at the speed in the top bar. Above 1.0× the PC is too slow for live translation (see **Speed**). With a Large model, try Whisper Medium.
 - **Lines appear for music or silence, or words are made up**: make sure the speech detector is installed (no warning about it in the window). Large-v2 makes things up less often than Medium.
-- **The overlay is gone**: turn on **Show overlay** under **Live > Subtitle overlay**. If it is off-screen (a monitor was unplugged), it comes back to the bottom centre on the next start.
+- **The overlay is gone**: turn on **Show subtitles over other windows** under **Live > Subtitle overlay**. If its bar is hidden, point at the overlay: the controls show while the mouse is over it. If it is off-screen (a monitor was unplugged), it comes back to the bottom centre on the next start.
 - **The player says it can't load libmpv-2.dll**: VoiceID's player uses mpv. Put `libmpv-2.dll` in an `mpv` folder inside Salin's folder, or next to salin.exe, or set the `SALIN_MPV_DLL` environment variable to its full path.
 - **A file won't open in VoiceID**: Salin uses mpv to read it; a file mpv can't play can't be used.
 - **Names are often wrong**: add more clips to the cards, pick one collection in **Use**, raise **Needed** or **Lead**, and check with **Test**.

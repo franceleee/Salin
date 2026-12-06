@@ -1,3 +1,46 @@
+# Salin 1.0.12 — Wide layout, an easier floating overlay
+
+## What changed in 1.0.12 (Franz, 2026-12-05)
+
+Requests:
+- "Bring the panels back": on **Live** the captions on the left and the current panel on the right; on **Media** the player on the left and the rest on the right. Guide stays as it is. The 1.0.11 setup becomes the **narrow** mode and this the **wide** mode.
+- "The caption panel should disappear when the user chooses floating mode."
+- "Make the floating caption easier to use", with a mode where all its controls are invisible unless hovered.
+- "The divider can be movable but have a reset button similar to Bakal's."
+
+- **Branch**: 1.0.12, made from 1.0.11 (main had nothing 1.0.11 lacked).
+- **Layout** (`src/tabs.rs`): `PageLayout` (Wide, the default, or Narrow), `is_wide` (Wide and the page at least 900 px wide) and `split`.
+  - `split` draws a 12 px divider that can be dragged. Neither panel goes under 300 px.
+  - **↺** at the divider's top is `controls::slider_reset_button`, Bakal's reset button, greyed while at the default. It and a double-click put the default back.
+  - Settings saves `layout`, `live_split` (default 0.45) and `media_split` (default 0.6). Older files get Wide and the defaults.
+- **Live** (`app.rs`):
+  - In Wide, while the overlay is off, `captions_panel` (the transcript, full height) is on the left and `live_settings` on the right.
+  - With the overlay on, or in Narrow, the 1.0.11 one-column page is shown.
+  - New section **App > Window > Layout**.
+- **Media** (`voiceid_page.rs` `media_tab`, new `split` argument):
+  - Wide: the video (column width, at most 60 % of the height) and the player area, scrolling, on the left; the view switch and its part, scrolling, on the right.
+  - Narrow: unchanged.
+- **Floating overlay** (`src/overlay.rs`):
+  - The bar is 30 px. Its buttons, left to right: A−, A+, lock, × (`buttons`). Hit-testing is in `zone`: buttons first, then the edges (6 px) and corners (18 px) that resize, then the bar that moves.
+  - Double-click on the bar (`WM_NCLBUTTONDBLCLK`): `reset_place` puts the overlay at the bottom centre of its monitor, keeping its size.
+  - New setting `hide_controls` (on when missing). The controls fade in or out (0.25 per 50 ms tick) while the mouse is over the window. The lines then no longer keep clear of the bar, so the overlay doesn't change height on hover.
+  - Locked: hovering shows only the lock, which is the one spot that is not click-through.
+  - Unlocked with hide off: as before, 0.6 idle and 0.85 on a handle.
+- GUIDE.md: The window (Wide and Narrow), Overlay (buttons, hover mode, unlocking), Transcript, Settings and Troubleshooting. README has 1.0.12 notes.
+
+## Verification (laptop, 2026-12-05, CPU build, no CUDA)
+
+- `Build-Salin.ps1 -Quick` and the full `Build-Salin.ps1` build 1.0.12 (LIBCLANG_PATH set as in earlier notes).
+- `cargo test --release`: 95 passed, 0 failed, 13 ignored.
+  - New tests: `wide_layout_and_divider_limits`, `divider_drags_and_resets` (drag by 120 px, then a double-click puts it back) and `overlay_zones` (buttons, edges, corners, bar, locked, 200 %).
+  - Extended tests: `every_page_draws_headless` (now in Wide and Narrow, overlay on and off), `page_tabs_draw_headless` (Media in Wide where it fits) and the old-settings tests.
+- `overlay_preview` with `SALIN_PREVIEW_CONTROLS`: the bar, buttons, frame and grip when unlocked, and only the lock when locked.
+- The app on screen, from the test folder (`target\uitest`, own settings), at 1280 × 800:
+  - Live in Wide with the overlay off: captions left, settings right.
+  - Live with the overlay on: one column.
+  - Media in Wide: player left, Speakers right.
+- **Not tested by hand** (it needs the mouse on Franz's screen): hovering over the real overlay window, the fade, clicking its buttons, resizing by its edges, the double-click reset, and dragging the divider with the mouse (the drag and the double-click are covered by the headless test).
+
 # Salin 1.0.11 — one page at a time, Gemini built in, quick rebuilds
 
 ## What changed in 1.0.11 (Franz, 2026-12-05)

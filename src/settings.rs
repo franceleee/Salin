@@ -50,6 +50,13 @@ pub struct Settings {
     pub engine: EngineChoice,
     /// [Claude] 1.0.11 (Franz): shows the Whisper vs Gemini race (off when missing).
     pub developer_mode: bool,
+    /// [Claude] 1.0.12 (Franz): Wide (panels side by side, the default) or
+    /// Narrow (one column), and where the Live and Media dividers are (the
+    /// left panel's share of the width).
+    #[serde(deserialize_with = "lenient")]
+    pub layout: crate::tabs::PageLayout,
+    pub live_split: f32,
+    pub media_split: f32,
 }
 
 /// [Claude] 1.0.11: a value this Salin can't read gives its default.
@@ -77,6 +84,9 @@ impl Default for Settings {
             minimize_to_tray: true,
             engine: EngineChoice::Auto,
             developer_mode: false,
+            layout: crate::tabs::PageLayout::Wide,
+            live_split: crate::tabs::LIVE_SPLIT,
+            media_split: crate::tabs::MEDIA_SPLIT,
         }
     }
 }
@@ -145,6 +155,10 @@ mod tests {
         settings.overlay_position = Some([120.0, 840.0]);
         settings.overlay_size = Some([900.0, 150.0]);
         settings.minimize_to_tray = false;
+        settings.layout = crate::tabs::PageLayout::Narrow;
+        settings.live_split = 0.6;
+        settings.media_split = 0.5;
+        settings.overlay.hide_controls = false;
         save(&path, &settings).unwrap();
         match load(&path) {
             Loaded::Ok(loaded) => assert_eq!(loaded, settings),
@@ -168,6 +182,13 @@ mod tests {
                 assert!(loaded.minimize_to_tray);
                 // [Claude] 1.0.11: older files keep developer mode off.
                 assert!(!loaded.developer_mode);
+                // [Claude] 1.0.12: older files open in the Wide layout with
+                // the dividers at their defaults and the overlay's controls
+                // hidden until hovered.
+                assert_eq!(loaded.layout, crate::tabs::PageLayout::Wide);
+                assert_eq!(loaded.live_split, crate::tabs::LIVE_SPLIT);
+                assert_eq!(loaded.media_split, crate::tabs::MEDIA_SPLIT);
+                assert!(loaded.overlay.hide_controls);
             }
             _ => panic!("partial settings did not load"),
         }

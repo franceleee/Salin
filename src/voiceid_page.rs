@@ -772,9 +772,47 @@ impl VoiceIdPage {
     /// picked. Cards and lanes are on the same page, so pieces can still be
     /// dragged from a lane onto a card.
     #[allow(clippy::too_many_arguments)]
-    pub fn media_tab(&mut self, ui: &mut egui::Ui, store: &mut Store, settings: &mut MatchSettings, model_ready: bool, view: &mut MediaView, extra: &mut dyn FnMut(&mut egui::Ui, MediaExtra)) -> bool {
+    /// [Claude] 1.0.12 (Franz): with `split` (the Wide layout) the player is
+    /// a column on the left and the People / Speakers / … switch with its part
+    /// a column on the right, split by a divider that can be dragged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn media_tab(&mut self, ui: &mut egui::Ui, store: &mut Store, settings: &mut MatchSettings, model_ready: bool, view: &mut MediaView, split: Option<&mut f32>, extra: &mut dyn FnMut(&mut egui::Ui, MediaExtra)) -> bool {
         let mut changed = false;
         let inner = ui.available_rect_before_wrap().shrink2(Vec2::new(8.0, 6.0));
+        if let Some(fraction) = split {
+            let (left, right) = crate::tabs::split(ui, inner, "media", fraction, crate::tabs::MEDIA_SPLIT);
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left).id_salt("salin_media_player"), |ui| {
+                let width = ui.available_width();
+                let height = ui.available_height();
+                // The video fills the column's width, up to 60 % of its height.
+                let video_height = (width * 9.0 / 16.0).min(height * 0.6).max((height * 0.3).min(120.0));
+                self.video(ui, store, settings, Vec2::new(width, video_height));
+                egui::ScrollArea::vertical().id_salt("salin_media_player_scroll").auto_shrink([false, false]).drag_to_scroll(false).show(ui, |ui| {
+                    ui.set_max_width(width);
+                    changed |= self.player_area(ui, store, settings, model_ready, &mut |ui| extra(ui, MediaExtra::LyricsRow));
+                    ui.add_space(12.0);
+                });
+            });
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right).id_salt("salin_media_side"), |ui| {
+                let width = ui.available_width();
+                egui::ScrollArea::vertical().id_salt("salin_media_side_scroll").auto_shrink([false, false]).drag_to_scroll(false).show(ui, |ui| {
+                    ui.set_max_width(width);
+                    if crate::tabs::switch_row(ui, view, &MediaView::ALL) {
+                        ui.ctx().request_repaint();
+                    }
+                    ui.add_space(6.0);
+                    match *view {
+                        MediaView::People => changed |= self.people_tab(ui, store, settings, model_ready),
+                        MediaView::Speakers => changed |= self.speakers_tab(ui, store, settings, model_ready),
+                        MediaView::Map => changed |= self.map_tab(ui, store, settings),
+                        MediaView::Matching => self.matching_tab(ui, store, settings),
+                        MediaView::Songs => extra(ui, MediaExtra::Songs),
+                    }
+                    ui.add_space(12.0);
+                });
+            });
+            return changed;
+        }
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
             let width = ui.available_width();
             let height = ui.available_height();
@@ -1930,7 +1968,10 @@ mod tests {
                         egui::CentralPanel::default().show(ctx, |ui| {
                             match tab {
                                 0 => {
-                                    page.media_tab(ui, &mut store, &mut settings, true, &mut MediaView::People, &mut |_, _| {});
+                                    // [Claude] 1.0.12: the Wide layout's two columns when there is room.
+                                    let mut split = crate::tabs::MEDIA_SPLIT;
+                                    let split = if size.x >= crate::tabs::WIDE_MIN_WIDTH { Some(&mut split) } else { None };
+                                    page.media_tab(ui, &mut store, &mut settings, true, &mut MediaView::People, split, &mut |_, _| {});
                                 }
                                 1 => {
                                     page.people_tab(ui, &mut store, &settings, true);

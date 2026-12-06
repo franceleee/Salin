@@ -1,8 +1,18 @@
-# Salin 1.0.11
+# Salin 1.0.12
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.12: Wide layout, an easier floating overlay
+
+- **Wide layout** (the default): **Live** shows the captions in a panel on the left and the settings on the right. While the floating overlay is on, the captions panel goes away and the settings fill the page. **Media** shows the player on the left and People, Speakers, Map, Matching and Songs on the right. Drag the line between the panels to resize them; **↺** at its top (or a double-click) puts it back. **Guide** stays one panel.
+- **Narrow layout**: the 1.0.11 one-column pages. Pick it under **Live > App > Window**. Wide also shows one column in a window narrower than 900 px.
+- **Floating overlay**:
+  - The bar has **A− / A+** (text size), a **lock** and **×** (hide).
+  - Any edge or corner resizes it, and a double-click on the bar puts it back at the bottom centre.
+  - **Hide the controls until I hover** (on by default) keeps the bar, buttons and frame invisible until the mouse is over the overlay.
+  - Locked, pointing at it shows only a lock button, which unlocks it.
 
 ## 1.0.11: one page at a time, Gemini built in, quick rebuilds
 

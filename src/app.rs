@@ -118,6 +118,11 @@ pub struct SalinApp {
     race: Option<race::SharedRace>,
     /// [Claude] 1.0.11 (Franz): Race and its results only show in developer mode.
     developer_mode: bool,
+    /// [Claude] 1.0.12 (Franz): Wide or Narrow, and the Live and Media
+    /// dividers (saved).
+    layout: tabs::PageLayout,
+    live_split: f32,
+    media_split: f32,
 }
 
 impl SalinApp {
@@ -165,6 +170,7 @@ impl SalinApp {
         let music_switch = saved.music;
         let minimize_to_tray = saved.minimize_to_tray;
         let developer_mode = saved.developer_mode;
+        let saved_layout = (saved.layout, saved.live_split, saved.media_split);
         // [Claude] 1.0.11: Race is a developer tool; outside developer mode
         // a saved Race becomes Automatic.
         let engine = if saved.engine == EngineChoice::Race && !developer_mode { EngineChoice::Auto } else { saved.engine };
@@ -252,6 +258,9 @@ impl SalinApp {
             engine,
             race: None,
             developer_mode,
+            layout: saved_layout.0,
+            live_split: saved_layout.1,
+            media_split: saved_layout.2,
         }
     }
 
@@ -936,7 +945,19 @@ impl SalinApp {
     /// [Claude] 1.0.11 (Franz): what each of the three pages shows.
     fn page_contents(&mut self, ui: &mut egui::Ui, body: egui::Rect) {
         match self.tab {
-            MainTab::Live => self.scroll_page(ui, MainTab::Live, body, |app, ui| app.live_page(ui)),
+            MainTab::Live => {
+                // [Claude] 1.0.12 (Franz): Wide: the captions on the left and
+                // the settings on the right, while the floating overlay is
+                // off. With it on, the subtitles are there and the settings
+                // take the whole page.
+                if tabs::is_wide(self.layout, body.width()) && !self.overlay_enabled() {
+                    let (left, right) = tabs::split(ui, body, "live", &mut self.live_split, tabs::LIVE_SPLIT);
+                    self.captions_panel(ui, left);
+                    self.scroll_page(ui, MainTab::Live, right, |app, ui| app.live_settings(ui));
+                } else {
+                    self.scroll_page(ui, MainTab::Live, body, |app, ui| app.live_page(ui));
+                }
+            }
             MainTab::Media => {
                 if !self.voice_model_ready && matches!(self.media_view, MediaView::People | MediaView::Speakers) {
                     egui::Frame::none().inner_margin(egui::Margin::symmetric(10.0, 4.0)).show(ui, |ui| self.voiceprint_download_block(ui));
@@ -945,7 +966,9 @@ impl SalinApp {
                 let media = self.voice_page.media_file();
                 let make_job = self.lyrics_job_maker();
                 let songs = &mut self.songs;
-                let changed = self.voice_page.media_tab(ui, &mut self.voice_store, &mut self.voice_settings, self.voice_model_ready, &mut self.media_view, &mut |ui, part| match part {
+                // [Claude] 1.0.12 (Franz): Wide: the player on the left, the rest on the right.
+                let split = if tabs::is_wide(self.layout, body.width()) { Some(&mut self.media_split) } else { None };
+                let changed = self.voice_page.media_tab(ui, &mut self.voice_store, &mut self.voice_settings, self.voice_model_ready, &mut self.media_view, split, &mut |ui, part| match part {
                     MediaExtra::LyricsRow => songs.media_row(ui, media.clone(), &make_job),
                     MediaExtra::Songs => songs.songs_tab(ui),
                 });
@@ -967,6 +990,12 @@ impl SalinApp {
     /// Overlay and Settings tabs.
     fn live_page(&mut self, ui: &mut egui::Ui) {
         self.transcript_box(ui);
+        self.live_settings(ui);
+    }
+
+    /// [Claude] 1.0.12: the Live page's settings: Translation, Subtitle
+    /// overlay and App (beside the captions panel in the Wide layout).
+    fn live_settings(&mut self, ui: &mut egui::Ui) {
         group_title(ui, "Translation");
         self.translate_tab(ui);
         group_title(ui, "Subtitle overlay");
@@ -974,6 +1003,30 @@ impl SalinApp {
         group_title(ui, "App");
         self.settings_tab(ui);
         ui.add_space(12.0);
+    }
+
+    /// [Claude] 1.0.12 (Franz): the captions panel, the left half of Live in
+    /// the Wide layout while the floating overlay is off: every line, newest
+    /// at the bottom, over the panel's full height.
+    fn captions_panel(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let inner = egui::Rect::from_min_max(rect.min + Vec2::new(12.0, 8.0), rect.max - Vec2::new(0.0, 8.0));
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner).id_salt("salin_captions"), |ui| {
+            ui.horizontal(|ui| {
+                controls::section_title(ui, "Captions");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new("Copy, TXT and SRT at the bottom save them").size(10.0).color(theme::muted()));
+                });
+            });
+            let room = ui.available_size();
+            let size = Vec2::new((room.x - 16.0).max(40.0), (room.y - 16.0).max(40.0));
+            egui::Frame::none().fill(theme::field_fill()).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                    ui.set_min_size(size);
+                    ui.set_max_width(size.x);
+                    self.transcript_tab(ui);
+                });
+            });
+        });
     }
 
     /// The transcript at the top of Live while the overlay is off; a line
@@ -1139,8 +1192,11 @@ impl SalinApp {
                 ui.checkbox(&mut s.enabled, "Show subtitles over other windows");
                 ui.add_enabled_ui(s.enabled, |ui| {
                     ui.checkbox(&mut s.locked, "Lock position (clicks pass through)");
+                    // [Claude] 1.0.12 (Franz): the controls stay out of sight until hovered.
+                    ui.checkbox(&mut s.hide_controls, "Hide the controls until I hover")
+                        .on_hover_text("The bar, its buttons and the edges are invisible until the mouse is over the overlay; only the subtitles show.");
                     ui.checkbox(&mut s.show_live_line, "Show the line being spoken");
-                    ui.label(RichText::new("Unlocked: drag the bar along its top to move it, the corner grip to resize it; the rest lets clicks through. The text keeps its size; the overlay grows when it needs more room.").size(10.0).color(theme::muted()));
+                    ui.label(RichText::new("Unlocked: drag the bar along its top to move it (double-click it to put the overlay back at the bottom centre), drag any edge or corner to resize it. The bar's buttons: A− and A+ change the text size, the lock locks it, × hides it. Locked, every click passes through; hover over the overlay and click its lock to unlock it. The text keeps its size; the overlay grows when it needs more room.").size(10.0).color(theme::muted()));
                     controls::slider_percent(ui, &mut s.opacity, "Opacity", "Fades the whole overlay.", d.opacity);
                     if s.opacity < 0.05 {
                         s.opacity = 0.05;
@@ -1260,7 +1316,7 @@ impl SalinApp {
                 });
             });
         };
-        let mut kinds = vec![0, 1, 2];
+        let mut kinds = vec![0, 1, 4, 2];
         if self.developer_mode {
             kinds.push(3);
         }
@@ -1296,6 +1352,19 @@ impl SalinApp {
                     self.engine = EngineChoice::Auto;
                 }
                 ui.label(RichText::new("Adds Race to Engine (Whisper and Gemini on the same sound) and shows which one is faster on this PC.").size(10.0).color(theme::muted()));
+            }
+            4 => {
+                // [Claude] 1.0.12 (Franz): Wide or Narrow.
+                controls::section_title(ui, "Window");
+                let layouts = vec![
+                    (tabs::PageLayout::Wide, "Wide: panels side by side".to_owned()),
+                    (tabs::PageLayout::Narrow, "Narrow: one column".to_owned()),
+                ];
+                controls::dropdown_row(ui, "salin_layout", "Layout", "Wide puts the captions beside Live's settings and the player beside Media's parts. Narrow stacks each page in one column.", &mut self.layout, &layouts);
+                ui.label(RichText::new(format!(
+                    "Wide needs a window at least {} px wide; in a narrower one each page is one column. Drag the line between the panels to resize them; ↺ at its top, or a double-click on it, puts it back. While the floating overlay is on, the subtitles show there and Live's settings fill the page.",
+                    tabs::WIDE_MIN_WIDTH as u32
+                )).size(10.0).color(theme::muted()));
             }
             _ => self.race_section(ui),
         });
@@ -1375,6 +1444,9 @@ impl SalinApp {
             minimize_to_tray: self.minimize_to_tray,
             engine: self.engine,
             developer_mode: self.developer_mode,
+            layout: self.layout,
+            live_split: self.live_split,
+            media_split: self.media_split,
         }
     }
 
@@ -1596,6 +1668,7 @@ mod tests {
     /// of the three pages, every part under Media, with developer mode off
     /// and on and the overlay on and off, at a desktop, a maximized and the
     /// smallest window. Nothing panics and nothing is wider than the window.
+    /// [Claude] 1.0.12: in the Wide and the Narrow layout.
     #[test]
     fn every_page_draws_headless() {
         let dir = std::env::temp_dir().join(format!("salin-app-test-{}", std::process::id()));
@@ -1606,8 +1679,9 @@ mod tests {
         let mut time = 0.0;
         let mut pages: Vec<(MainTab, MediaView)> = vec![(MainTab::Live, MediaView::People), (MainTab::Guide, MediaView::People)];
         pages.extend(MediaView::ALL.iter().map(|(v, _, _)| (MainTab::Media, *v)));
-        for developer in [false, true] {
+        for (developer, layout) in [(false, tabs::PageLayout::Wide), (true, tabs::PageLayout::Wide), (false, tabs::PageLayout::Narrow), (true, tabs::PageLayout::Narrow)] {
             app.developer_mode = developer;
+            app.layout = layout;
             if let Ok(mut overlay) = app.overlay.lock() {
                 overlay.settings.enabled = !developer;
             }
