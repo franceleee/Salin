@@ -1,8 +1,13 @@
-# Salin 1.0.13
+# Salin 1.0.14
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.14: one colour for every line, only the line being spoken
+
+- The line being spoken has the same colour as the finished lines, in the overlay and in the Captions panel (the separate **Live line** colour is gone).
+- **Show only the line being spoken** (Subtitle overlay, in Simple mode and the full app): only the sentence being spoken shows, in the overlay and the Captions panel; a finished line stays until the next one starts. Copy, TXT and SRT still save every line.
 
 ## 1.0.13: Simple mode, guided model install, guided Gemini setup
 

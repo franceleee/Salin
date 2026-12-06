@@ -22,7 +22,7 @@ Salin opens in Simple mode until you press **Open the full app**. It is one page
 - **Install model**: shown at the top until the speech model is installed. **Install model…** asks whether to install Whisper automatically, then which folder to keep it in (the suggested folder is filled in; type another or press **Browse…**). Salin checks that it can save files there and that the drive has room, then downloads the model. Once it is installed, this part says so and shows the folder.
 - **Start**: starts and stops the live subtitles.
 - **Captions**: every English line, newest at the bottom. With room (the Wide layout, a window at least 900 px wide) they sit on the left and the settings on the right. While the floating overlay is on, the subtitles show there instead.
-- **Subtitle overlay**: **Show subtitles over other windows**, **Lock it in place**, **Hide its buttons until I point at it**, **Keep the box the same size**, and **Text size**.
+- **Subtitle overlay**: **Show subtitles over other windows**, **Show only the line being spoken**, **Lock it in place**, **Hide its buttons until I point at it**, **Keep the box the same size**, and **Text size**.
 - **Translate**: Automatic, Always English, or a language you pick, plus the language Salin hears.
 - **Full app**: **Open the full app** switches to the full app (Live, Media and Guide), and Salin opens in it from then on. **Live > App > Simple mode > Back to Simple mode** brings Simple mode back.
 
@@ -124,8 +124,9 @@ The overlay's settings are under **Live > Subtitle overlay**.
 - **Keep the box the same size** (off at first): the overlay stays the size you gave it and never grows. When the lines don't fit, the oldest goes first. With a background (**Box per line** or **One box**), the box fills the whole overlay, whether or not a line is showing, so it never changes size.
 - **Hide the controls until I hover** (on at first): the bar, its buttons and the frame are invisible until the mouse is over the overlay, so only the subtitles show. They fade in when you point at the overlay and fade out when you move away. Turn it off to keep the bar showing while the overlay is unlocked.
 - **Unlocking from the overlay**: while it is locked, point at the overlay and a lock button appears in its top-right corner. Click it to unlock. That button is the only part of a locked overlay that takes a click.
-- **Live line** shows the sentence still being spoken, in its own colour. It only appears when the PC is fast enough.
-- **Text**: font (any installed Windows font), size, bold, italic, alignment, colour and opacity.
+- **Live line** shows the sentence still being spoken, in the same colour as the finished lines (since 1.0.14; before, it had its own colour). It only appears when the PC is fast enough.
+- **Show only the line being spoken** (off at first): the overlay and the Captions panel show only the sentence being spoken. When it ends, it stays until the next one starts (or for **Keep for**). Every line is still kept, so Copy, TXT and SRT still save them all. This setting works even while the overlay is off.
+- **Text**: font (any installed Windows font), size, bold, italic, alignment, colour and opacity. The colour is used for every line, the live one too (VoiceID names keep their own colours).
 - **Background**: a box behind each line, one box behind all lines, or none, with its colour and opacity.
 - **Outline and shadow**: an edge around the letters and a drop shadow, each with colour and opacity.
 - **Lines**: how many lines are shown, how long each stays, and the gap between them.

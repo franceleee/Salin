@@ -21,6 +21,10 @@
 //! [Claude] 1.0.13 (Franz): "Keep the box the same size" (fixed_size): the
 //! overlay stays the size it was given and never grows; lines that don't fit
 //! drop their oldest first, and the background is one box filling it.
+//!
+//! [Claude] 1.0.14 (Franz): the line being spoken has the same colour as the
+//! finished lines (the separate live colour is gone), and "Show only the line
+//! being spoken" (live_only) hides the finished lines.
 
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -60,6 +64,10 @@ pub struct OverlaySettings {
     /// the whole overlay, with or without text (off when missing).
     pub fixed_size: bool,
     pub show_live_line: bool,
+    /// [Claude] 1.0.14 (Franz): only the line being spoken shows (in the
+    /// overlay and in the captions panel); a finished line stays until the
+    /// next one starts or its time is up (off when missing).
+    pub live_only: bool,
     pub max_lines: u32,
     pub hold_seconds: f32,
     /// Fades the whole overlay (0..1).
@@ -70,7 +78,6 @@ pub struct OverlaySettings {
     pub italic: bool,
     pub text_color: [u8; 3],
     pub text_alpha: f32,
-    pub live_color: [u8; 3],
     pub background: BackgroundStyle,
     pub background_color: [u8; 3],
     pub background_alpha: f32,
@@ -92,6 +99,7 @@ impl Default for OverlaySettings {
             hide_controls: true,
             fixed_size: false,
             show_live_line: true,
+            live_only: false,
             max_lines: 2,
             hold_seconds: 7.0,
             opacity: 1.0,
@@ -101,7 +109,6 @@ impl Default for OverlaySettings {
             italic: false,
             text_color: [255, 255, 255],
             text_alpha: 1.0,
-            live_color: [200, 205, 214],
             background: BackgroundStyle::PerLine,
             background_color: [16, 17, 21],
             background_alpha: 0.6,
@@ -172,9 +179,18 @@ impl OverlayState {
             .filter(|(_, _, at)| at.elapsed() <= hold)
             .map(|(text, color, _)| (text.clone(), *color))
             .collect();
+        let spoken = (!self.partial.trim().is_empty()).then(|| self.partial.clone());
+        // [Claude] 1.0.14 (Franz): only the line being spoken; when it is
+        // finished it stays until the next one starts or its time is up.
+        if self.settings.live_only {
+            return match spoken {
+                Some(line) => (Vec::new(), Some(line)),
+                None => (recent.last().cloned().into_iter().collect(), None),
+            };
+        }
         let keep = self.settings.max_lines.max(1) as usize;
         let finals = recent[recent.len().saturating_sub(keep)..].to_vec();
-        let partial = (self.settings.show_live_line && !self.partial.trim().is_empty()).then(|| self.partial.clone());
+        let partial = spoken.filter(|_| self.settings.show_live_line);
         (finals, partial)
     }
 }
@@ -1179,7 +1195,8 @@ mod native {
     unsafe fn layout_all(w: f32, h: f32, scale: f32, s: &OverlaySettings, finals: &[super::ShownLine], partial: Option<&str>) -> Vec<Line> {
         let mut texts: Vec<(String, [u8; 3])> = finals.iter().map(|(t, color)| (t.clone(), color.unwrap_or(s.text_color))).collect();
         if let Some(partial) = partial {
-            texts.push((partial.to_owned(), s.live_color));
+            // [Claude] 1.0.14 (Franz): the live line has the text colour too.
+            texts.push((partial.to_owned(), s.text_color));
         }
 
         if texts.is_empty() {
@@ -1427,5 +1444,31 @@ mod tests {
         assert!(loaded.hide_controls);
         // [Claude] 1.0.13: and let the overlay grow as before.
         assert!(!loaded.fixed_size);
+        // [Claude] 1.0.14: a file with the old live line colour still loads.
+        let with_live_colour: OverlaySettings = serde_json::from_str(r#"{ "live_color": [1, 2, 3], "text_size": 40.0 }"#).unwrap();
+        assert_eq!(with_live_colour.text_size, 40.0);
+        assert!(!with_live_colour.live_only);
+    }
+
+    /// [Claude] 1.0.14 (Franz): Show only the line being spoken.
+    #[test]
+    fn live_only_shows_just_the_line_being_spoken() {
+        let mut state = OverlayState::default();
+        state.settings.live_only = true;
+        state.settings.show_live_line = false;
+        state.push_line("one", None);
+        state.push_line("two", Some([1, 2, 3]));
+        state.set_partial("three is still");
+        let (finals, partial) = state.visible_lines();
+        assert!(finals.is_empty(), "finished lines are hidden while a line is spoken");
+        assert_eq!(partial.as_deref(), Some("three is still"), "shown even with the live line switched off");
+        state.push_line("Three is still going.", None);
+        let (finals, partial) = state.visible_lines();
+        assert_eq!(finals, vec![("Three is still going.".to_owned(), None)], "the finished line stays until the next one starts");
+        assert!(partial.is_none());
+        state.settings.hold_seconds = 0.0;
+        state.lines.iter_mut().for_each(|line| line.2 = Instant::now() - Duration::from_secs(5));
+        let (finals, _) = state.visible_lines();
+        assert!(finals.is_empty(), "and goes when its time is up");
     }
 }

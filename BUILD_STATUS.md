@@ -1,3 +1,19 @@
+# Salin 1.0.14 — one colour for every line, only the line being spoken
+
+## What changed in 1.0.14 (Franz, 2026-12-05)
+
+Requests: "it should just be the same color to avoid confusion" (the live line and the finished lines) and "add the live line only as well".
+
+- **Branch**: 1.0.14, made from 1.0.13 (it contained all of main).
+- **One colour** (`overlay.rs`): `live_color` removed from OverlaySettings (an old file with it still loads; the value is ignored); the live line is drawn in `text_color`. The **Live line** colour row is gone from Live > Subtitle overlay > Text. In the Captions panel (`app.rs` `transcript_tab`) the live line is normal text, no longer grey italic.
+- **Show only the line being spoken** (`overlay.live_only`, off when missing): `visible_lines` returns only the line being spoken; with none, the last finished line while it is within Keep for. It shows even with Show the line being spoken off (that checkbox is greyed while it is on). Captions panel: `live_only_caption` (the line being spoken, else the last finished line for Keep for, larger text; `last_final_at` is set when a line arrives). `entries` still holds every line, so Copy, TXT and SRT are complete. Checkbox in Live > Subtitle overlay > Overlay (outside the overlay-on group, since it also applies to the captions) and in Simple mode.
+
+Validation (laptop, 2026-12-05):
+- `cargo test --release`: 100 passed, 0 failed, 13 ignored. New: live_only (finished lines hidden while a line is spoken, shown with the live line switched off, the finished line kept then dropped after its time); an old file with live_color loads; Simple mode drawn with live_only on, with and without a line.
+- `overlay_preview` at 900×260: the live line is the same white as the finished line.
+- `Build-Salin.ps1` (full release, CPU, version 1.0.14): built.
+- **Not tested**: on screen (headless only), the CUDA build, the desktop.
+
 # Salin 1.0.13 — Simple mode, guided model install, guided Gemini setup
 
 ## What changed in 1.0.13 (Franz, 2026-12-05)

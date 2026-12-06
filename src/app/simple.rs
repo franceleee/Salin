@@ -220,6 +220,7 @@ impl SalinApp {
         let s = &mut overlay.settings;
         ui.checkbox(&mut s.enabled, "Show subtitles over other windows")
             .on_hover_text("On: the subtitles float over everything. Off: they show in the Captions panel in this window.");
+        ui.checkbox(&mut s.live_only, "Show only the line being spoken").on_hover_text("Only the sentence being spoken shows, here and in the overlay. When it ends it stays until the next one starts (or for Keep for). Every line is still kept for Copy, TXT and SRT.");
         ui.add_enabled_ui(s.enabled, |ui| {
             ui.checkbox(&mut s.locked, "Lock it in place (clicks pass through)")
                 .on_hover_text("Locked, the overlay can't be moved and clicks go to the window under it. Point at the overlay and click its lock to unlock it.");

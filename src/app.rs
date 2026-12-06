@@ -73,6 +73,9 @@ pub struct SalinApp {
     media_view: MediaView,
     panel_right: bool,
     partial: String,
+    /// [Claude] 1.0.14: when the last finished line came (Show only the line
+    /// being spoken keeps it up for Keep for).
+    last_final_at: Option<Instant>,
     speed_ratio: Option<f32>,
     overlay: SharedOverlay,
     overlay_started: bool,
@@ -236,6 +239,7 @@ impl SalinApp {
             media_view: saved.media_view,
             panel_right: saved.panel_right,
             partial: String::new(),
+            last_final_at: None,
             speed_ratio: None,
             overlay: Arc::new(Mutex::new({
                 let mut state = OverlayState::with_settings(saved.overlay.clone());
@@ -369,6 +373,7 @@ impl SalinApp {
                         overlay.push_line(&text, color);
                     }
                     self.entries.push(entry);
+                    self.last_final_at = Some(Instant::now());
                     if self.entries.len() > 100_000 {
                         self.entries.drain(..10_000);
                     }
@@ -1239,6 +1244,8 @@ impl SalinApp {
             if i == 0 {
                 controls::section_title(ui, "Overlay");
                 ui.checkbox(&mut s.enabled, "Show subtitles over other windows");
+                // [Claude] 1.0.14 (Franz): for the overlay and the captions alike.
+                ui.checkbox(&mut s.live_only, "Show only the line being spoken").on_hover_text("Only the sentence being spoken shows, here and in the overlay. When it ends it stays until the next one starts (or for Keep for). Every line is still kept for Copy, TXT and SRT.");
                 ui.add_enabled_ui(s.enabled, |ui| {
                     ui.checkbox(&mut s.locked, "Lock position (clicks pass through)");
                     // [Claude] 1.0.12 (Franz): the controls stay out of sight until hovered.
@@ -1247,7 +1254,8 @@ impl SalinApp {
                     // [Claude] 1.0.13 (Franz): a box that stays one size.
                     ui.checkbox(&mut s.fixed_size, "Keep the box the same size")
                         .on_hover_text("The overlay stays the size you gave it instead of growing for long lines; the oldest line goes first when they don't fit. With a background, the box fills the whole overlay, with or without text.");
-                    ui.checkbox(&mut s.show_live_line, "Show the line being spoken");
+                    ui.add_enabled(!s.live_only, egui::Checkbox::new(&mut s.show_live_line, "Show the line being spoken"))
+                        .on_disabled_hover_text("Always on while Show only the line being spoken is on.");
                     ui.label(RichText::new("Unlocked: drag the bar along its top to move it (double-click it to put the overlay back at the bottom centre), drag any edge or corner to resize it. The bar's buttons: A− and A+ change the text size, the lock locks it, × hides it. Locked, every click passes through; hover over the overlay and click its lock to unlock it. The text keeps its size; the overlay grows when it needs more room.").size(10.0).color(theme::muted()));
                     controls::slider_percent(ui, &mut s.opacity, "Opacity", "Fades the whole overlay.", d.opacity);
                     if s.opacity < 0.05 {
@@ -1273,7 +1281,6 @@ impl SalinApp {
                     controls::dropdown_row(ui, "salin_align", "Align", "Where lines sit across the overlay.", &mut s.align, &aligns);
                     controls::color_row(ui, "Colour", "Text colour.", &mut s.text_color, d.text_color);
                     controls::slider_percent(ui, &mut s.text_alpha, "Text opacity", "0 % is invisible text.", d.text_alpha);
-                    controls::color_row(ui, "Live line", "Colour of the line still being spoken.", &mut s.live_color, d.live_color);
                 }
                 2 => {
                     controls::section_title(ui, "Background");
@@ -1446,6 +1453,12 @@ impl SalinApp {
     }
 
     fn transcript_tab(&mut self, ui: &mut egui::Ui) {
+        // [Claude] 1.0.14 (Franz): Show only the line being spoken.
+        let (live_only, hold) = self.overlay.lock().map(|o| (o.settings.live_only, o.settings.hold_seconds.max(1.0))).unwrap_or((false, 7.0));
+        if live_only {
+            self.live_only_caption(ui, hold);
+            return;
+        }
         if self.entries.is_empty() && self.partial.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space(40.0);
@@ -1480,10 +1493,38 @@ impl SalinApp {
                     }
                     ui.add_space(6.0);
                 }
+                // [Claude] 1.0.14 (Franz): the line being spoken looks like the others.
                 if !self.partial.is_empty() {
-                    ui.label(RichText::new(&self.partial).size(13.0).italics().color(theme::muted()));
+                    ui.label(RichText::new(&self.partial).size(13.0));
                 }
             });
+    }
+
+    /// [Claude] 1.0.14 (Franz): the captions with only the line being spoken
+    /// (or the last finished one, for `hold` seconds).
+    fn live_only_caption(&mut self, ui: &mut egui::Ui, hold: f32) {
+        let recent = self.last_final_at.is_some_and(|at| at.elapsed().as_secs_f32() <= hold);
+        let (text, speaker) = if !self.partial.is_empty() {
+            (self.partial.clone(), None)
+        } else if let (true, Some(entry)) = (recent, self.entries.last()) {
+            (entry.text.clone(), entry.speaker.clone())
+        } else {
+            ui.vertical_centered(|ui| {
+                ui.add_space(40.0);
+                ui.label(RichText::new(if self.running { "Waiting for speech" } else { "English text appears here" }).size(15.0).strong().color(Color32::from_rgb(174, 181, 193)));
+                ui.label(RichText::new("Only the line being spoken is shown.").size(11.0).color(theme::muted()))
+                    .on_hover_text("Show only the line being spoken is on (Subtitle overlay).");
+            });
+            return;
+        };
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            if let Some(label) = &speaker {
+                let tag = voiceid::name_tag(label, self.voice_settings.show_percent);
+                ui.label(RichText::new(format!("{tag}:")).size(18.0).strong().color(Color32::from_rgb(label.color[0], label.color[1], label.color[2])));
+            }
+            ui.label(RichText::new(text).size(18.0));
+        });
     }
 
     fn show_overlay(&mut self) {
@@ -1853,6 +1894,18 @@ mod tests {
                 }
             }
         }
+        // [Claude] 1.0.14: Show only the line being spoken, with a line and without.
+        if let Ok(mut overlay) = app.overlay.lock() {
+            overlay.settings.enabled = false;
+            overlay.settings.live_only = true;
+        }
+        for partial in ["", "The line being spoken right now"] {
+            app.partial = partial.to_owned();
+            for size in sizes {
+                draw(&mut app, size);
+            }
+        }
+        app.partial.clear();
         for step in [simple::ModelStep::Ask, simple::ModelStep::Folder] {
             let mut setup = simple::ModelSetup::new(&app.model_dir);
             setup.step = step;
