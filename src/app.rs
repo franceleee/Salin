@@ -2,7 +2,9 @@ use crate::audio;
 use crate::controls;
 use crate::dock::{self, DockState, PanelTab};
 use crate::engine;
-use crate::events::{MusicSwitch, TranscriptEntry, TranslationMode, UiEvent};
+use crate::events::{EngineChoice, MusicSwitch, TranscriptEntry, TranslationMode, UiEvent};
+use crate::gemini;
+use crate::race;
 use crate::guide;
 use crate::lyrics;
 use crate::model;
@@ -108,6 +110,10 @@ pub struct SalinApp {
     /// sends Salin to the tray (saved).
     tray: Tray,
     minimize_to_tray: bool,
+    /// [Claude] gemini-test: Whisper, Gemini or both (saved), and the
+    /// last race's timings (kept after Stop so they can be saved).
+    engine: EngineChoice,
+    race: Option<race::SharedRace>,
 }
 
 impl SalinApp {
@@ -156,6 +162,7 @@ impl SalinApp {
         }
         let music_switch = saved.music;
         let minimize_to_tray = saved.minimize_to_tray;
+        let engine = saved.engine;
         let (events_tx, events_rx) = mpsc::channel();
         let mut languages = Vec::new();
         for id in 0..=whisper_rs::get_lang_max_id() {
@@ -236,6 +243,8 @@ impl SalinApp {
             songs,
             tray: Tray::default(),
             minimize_to_tray,
+            engine,
+            race: None,
         }
     }
 
@@ -408,9 +417,22 @@ impl SalinApp {
     }
 
     fn start_session(&mut self) {
-        if self.running || self.starting || !self.model_ready {
+        if self.running || self.starting || !self.can_start() {
             return;
         }
+        // [Claude] gemini-test: Gemini needs its API key.
+        let gemini_key = if self.engine == EngineChoice::Whisper {
+            None
+        } else {
+            match gemini::api_key() {
+                Some(key) => Some(key),
+                None => {
+                    self.last_error = Some(format!("Gemini needs an API key: set the {} environment variable for your Windows account, then restart Salin.", gemini::KEY_VARIABLE));
+                    return;
+                }
+            }
+        };
+        self.race = None;
         self.last_error = None;
         self.entries.clear();
         self.partial.clear();
@@ -431,6 +453,61 @@ impl SalinApp {
         let stop = Arc::new(AtomicBool::new(false));
         self.stop_flag = Some(stop.clone());
         self.pending_audio_tx = Some(audio_tx);
+        // [Claude] gemini-test: Gemini alone, or Whisper and Gemini side by side.
+        let (audio_rx, events) = match (self.engine, gemini_key) {
+            (EngineChoice::Gemini, Some(key)) => {
+                let events = self.events_tx.clone();
+                let thread_stop = stop.clone();
+                self.status = "Connecting to Gemini".to_owned();
+                match thread::Builder::new().name("salin-gemini-worker".to_owned()).spawn(move || {
+                    if let Err(error) = gemini::run_gemini_worker(key, "en".to_owned(), audio_rx, events.clone(), thread_stop.clone()) {
+                        let _ = events.send(UiEvent::Error(format!("Gemini engine failed: {error:#}")));
+                        thread_stop.store(true, Ordering::Relaxed);
+                    }
+                    let _ = events.send(UiEvent::SessionStopped);
+                }) {
+                    Ok(handle) => self.workers.push(handle),
+                    Err(error) => self.fail_start(format!("Could not start the Gemini worker: {error}")),
+                }
+                return;
+            }
+            (EngineChoice::Race, Some(key)) => {
+                let log: race::SharedRace = Arc::new(Mutex::new(race::RaceLog::new(Instant::now())));
+                self.race = Some(log.clone());
+                let gate = Arc::new(race::Gate::default());
+                let (whisper_audio_tx, whisper_audio_rx) = mpsc::sync_channel::<Vec<f32>>(600);
+                let (gemini_audio_tx, gemini_audio_rx) = mpsc::sync_channel::<Vec<f32>>(600);
+                let (whisper_events_tx, whisper_events_rx) = mpsc::channel();
+                let (gemini_events_tx, gemini_events_rx) = mpsc::channel();
+                let out = self.events_tx.clone();
+                let vad_path = self.model_dir.join(model::VAD.file);
+                let thread_stop = stop.clone();
+                let spawned = (move || -> std::io::Result<Vec<JoinHandle<()>>> {
+                    let mut handles = vec![
+                        race::spawn_fanout(audio_rx, vec![whisper_audio_tx, gemini_audio_tx], vad_path, log.clone(), out.clone())?,
+                        race::spawn_relay(race::Racer::Whisper, whisper_events_rx, out.clone(), log.clone(), gate.clone())?,
+                        race::spawn_relay(race::Racer::Gemini, gemini_events_rx, out, log, gate)?,
+                    ];
+                    handles.push(thread::Builder::new().name("salin-gemini-worker".to_owned()).spawn(move || {
+                        if let Err(error) = gemini::run_gemini_worker(key, "en".to_owned(), gemini_audio_rx, gemini_events_tx.clone(), thread_stop.clone()) {
+                            let _ = gemini_events_tx.send(UiEvent::Error(format!("Gemini engine failed: {error:#}")));
+                            thread_stop.store(true, Ordering::Relaxed);
+                        }
+                        let _ = gemini_events_tx.send(UiEvent::SessionStopped);
+                    })?);
+                    Ok(handles)
+                })();
+                match spawned {
+                    Ok(handles) => self.workers.extend(handles),
+                    Err(error) => {
+                        self.fail_start(format!("Could not start the race: {error}"));
+                        return;
+                    }
+                }
+                (whisper_audio_rx, whisper_events_tx)
+            }
+            _ => (audio_rx, self.events_tx.clone()),
+        };
 
         let engine_model = engine::EngineModel {
             path: self.whisper_model.path(&self.model_dir),
@@ -439,7 +516,6 @@ impl SalinApp {
         };
         let mode = self.mode;
         let manual = self.manual_language.clone();
-        let events = self.events_tx.clone();
         let thread_stop = stop.clone();
         // [Claude] 1.0.6: Music mode writes lyrics with Large-v3 when it is installed.
         let music_setup = engine::MusicSetup {
@@ -480,6 +556,60 @@ impl SalinApp {
                 self.pending_audio_tx = None;
                 self.last_error = Some(format!("Could not start the translation worker: {error}"));
                 self.status = "Could not start translation".to_owned();
+            }
+        }
+    }
+
+    /// [Claude] gemini-test: Gemini alone needs no Whisper model.
+    fn can_start(&self) -> bool {
+        !self.downloading && (self.model_ready || self.engine == EngineChoice::Gemini)
+    }
+
+    fn fail_start(&mut self, message: String) {
+        if let Some(stop) = &self.stop_flag {
+            stop.store(true, Ordering::Relaxed);
+        }
+        self.starting = false;
+        self.stop_flag = None;
+        self.pending_audio_tx = None;
+        self.last_error = Some(message);
+        self.status = "Could not start translation".to_owned();
+    }
+
+    /// [Claude] gemini-test: the race's timings so far.
+    fn race_section(&mut self, ui: &mut egui::Ui) {
+        controls::section_title(ui, "Race: Whisper vs Gemini");
+        let Some(shared) = self.race.clone() else { return };
+        let Ok(log) = shared.lock() else { return };
+        if let Some(problem) = &log.vad_problem {
+            ui.label(RichText::new(problem).size(10.0).color(Color32::from_rgb(230, 170, 60)));
+        }
+        ui.label(RichText::new(format!("{} stretches of speech so far", log.speech.len())).size(10.0).color(theme::muted()));
+        let shown = |s: Option<race::Stats>| s.map(|s| format!("{:.1} s ({:.1})", s.median, s.p90)).unwrap_or_else(|| "–".to_owned());
+        egui::Grid::new("salin_race_grid").striped(true).num_columns(4).show(ui, |ui| {
+            ui.label("");
+            ui.label(RichText::new("First words").strong());
+            ui.label(RichText::new("Caught up").strong());
+            ui.label(RichText::new("Lines").strong());
+            ui.end_row();
+            for engine in race::Racer::BOTH {
+                let s = race::summary(&log, engine);
+                ui.label(engine.name());
+                ui.label(shown(s.first_words));
+                ui.label(shown(s.caught_up));
+                ui.label(s.lines.to_string());
+                ui.end_row();
+            }
+        });
+        ui.label(RichText::new("First words: speech starts → the engine's first text. Caught up: speech ends → the engine's last text for it. Median, with the time 90 % of stretches stay within in brackets.").size(10.0).color(theme::muted()));
+        drop(log);
+        if ui.button("Save race CSV…").clicked() {
+            if let Some(path) = rfd::FileDialog::new().set_file_name("Salin race.csv").add_filter("CSV", &["csv"]).save_file() {
+                let table = shared.lock().map(|log| race::csv(&log)).unwrap_or_default();
+                match std::fs::write(&path, table) {
+                    Ok(()) => self.clipboard_notice = format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()),
+                    Err(error) => self.last_error = Some(format!("Could not save the race CSV: {error}")),
+                }
             }
         }
     }
@@ -616,7 +746,7 @@ impl SalinApp {
         } else {
             Live::Off
         };
-        let can_start = self.model_ready && !self.downloading;
+        let can_start = self.can_start();
         let (toggle, close, problem) = match self.tray.shared.lock() {
             Ok(mut state) => {
                 state.minimize_to_tray = self.minimize_to_tray;
@@ -868,7 +998,9 @@ impl SalinApp {
         if !self.model_ready {
             self.model_download_block(ui);
         }
-        controls::flow_sections(ui, "salin_translate", 4, SECTION_WIDTH, |ui, i| match i {
+        let sections = if self.race.is_some() { 5 } else { 4 };
+        controls::flow_sections(ui, "salin_translate", sections, SECTION_WIDTH, |ui, i| match i {
+            4 => self.race_section(ui),
             0 => {
                 controls::section_title(ui, "Translate");
                 let modes = vec![
@@ -1047,6 +1179,19 @@ impl SalinApp {
             }
             1 => {
                 controls::section_title(ui, "Engine");
+                // [Claude] gemini-test: Whisper, Gemini or both.
+                let engines = vec![
+                    (EngineChoice::Whisper, "Whisper (on this PC)".to_owned()),
+                    (EngineChoice::Gemini, "Gemini Live Translate (cloud)".to_owned()),
+                    (EngineChoice::Race, "Race: both side by side".to_owned()),
+                ];
+                ui.add_enabled_ui(!self.running && !self.starting, |ui| {
+                    controls::dropdown_row(ui, "salin_engine", "Engine", "Whisper runs on this PC. Gemini sends the PC's audio to Google and needs an API key. Race runs both on the same audio and times them.", &mut self.engine, &engines);
+                });
+                if self.engine != EngineChoice::Whisper {
+                    let key = if gemini::api_key().is_some() { "API key found." } else { "No API key: set GEMINI_API_KEY for your Windows account and restart Salin." };
+                    ui.label(RichText::new(format!("Cloud: while it runs, the PC's audio is sent to Google. {key}")).size(10.0).color(Color32::from_rgb(230, 170, 60)));
+                }
                 // [Claude] 1.0.5: the model list.
                 let mut choice = self.whisper_model;
                 let choices: Vec<(model::WhisperModel, String)> = model::WhisperModel::ALL.iter().map(|m| (*m, m.choice_label())).collect();
@@ -1088,7 +1233,7 @@ impl SalinApp {
                     self.dock = DockState::default();
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new("Local processing · No cloud API").size(10.0).color(theme::muted()));
+                ui.label(RichText::new(if self.engine == EngineChoice::Whisper { "Local processing · No cloud API" } else { "Cloud engine chosen · audio goes to Google" }).size(10.0).color(theme::muted()));
                 ui.label(RichText::new("Audio is processed on this PC and is not uploaded.").size(10.0).color(theme::muted()));
                 ui.label(RichText::new(concat!("SALIN ", env!("CARGO_PKG_VERSION"), " · WINDOWS")).size(9.0).color(theme::muted()));
             }
@@ -1166,6 +1311,7 @@ impl SalinApp {
             dock: self.dock.clone(),
             music: self.music_switch,
             minimize_to_tray: self.minimize_to_tray,
+            engine: self.engine,
         }
     }
 
@@ -1212,7 +1358,7 @@ impl SalinApp {
                         .fill(start_color)
                         .stroke(Stroke::new(1.0, start_color))
                         .min_size(Vec2::new(82.0, 28.0));
-                    if ui.add_enabled(self.model_ready && !self.downloading, start_button).clicked() {
+                    if ui.add_enabled(self.can_start(), start_button).clicked() {
                         if active { self.stop_session(); } else { self.start_session(); }
                     }
                     if self.starting {

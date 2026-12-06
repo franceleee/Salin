@@ -1,3 +1,15 @@
+# Salin gemini-test — Gemini Live Translate trial (throwaway branch, not for merging)
+
+## What this branch adds (Franz, 2026-12-05: see whether Gemini is faster than Whisper)
+
+- **Settings → Engine → Engine**: Whisper (on this PC, as before), **Gemini Live Translate (cloud)**, or **Race: both side by side**. Saved as `Settings.engine` (Whisper when missing). While a cloud choice is picked, the panel says in amber that the PC's audio is sent to Google.
+- **API key**: read only from the `GEMINI_API_KEY` environment variable (user or system); never saved, logged or shown. Errors have the key replaced with ***.
+- **Gemini engine** (`src/gemini.rs`): WebSocket to `gemini-4-live-translate` (v1beta BidiGenerateContent), 100 ms blocks of 16 kHz 16-bit PCM, target English. The translated speech is ignored; its text (outputTranscription) is the live line, and a line is finished on turnComplete/generationComplete/interrupted, after 1.2 s with no new words, or at a sentence end once it is over 90 characters. Session resumption is asked for (retried without it if the setup is refused); goAway or a closed connection reconnects with the handle (3 tries). No VoiceID names on Gemini lines.
+- **Race** (`src/race.rs`): the captured audio is copied to both engines; capture starts only when both are ready. Lines show as `[Whisper] …` / `[Gemini] …`; only Gemini's live line is shown. Silero VAD marks stretches of speech; per engine the Translate tab shows **First words** (speech starts → first text of a new line) and **Caught up** (speech ends → last text for it, before the next speech), median and 90 %, plus **Save race CSV…** (every event with its time).
+- New dependencies: tungstenite 0.30 (rustls, webpki roots), base64 0.22.
+- Verification (laptop, 2026-12-05, CPU build): Build-Salin.ps1 builds; `cargo test --release`: 93 passed, 0 failed, 12 ignored (new: setup message shape, PCM encoding, server message reading, line building, key scrubbing, race delays). **Not tested: a real Gemini connection** (no API key on the laptop), the app on screen. The message format comes from Google's docs; whether transcript pieces are new words or the whole line so far was not documented, so both are handled. Real-clip test: `GEMINI_API_KEY=… SALIN_TEST_WAV=clip.wav cargo test --release gemini_on_a_real_clip -- --ignored --nocapture`.
+- Fair race: on the laptop Whisper runs on the CPU at 3–4× real time, so its times there are not meaningful; race on the NVIDIA desktop.
+
 # Salin 1.0.10 — Salin Setup
 
 ## What changed in 1.0.10

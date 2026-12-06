@@ -1,4 +1,4 @@
-use crate::events::{MusicSwitch, TranslationMode};
+use crate::events::{EngineChoice, MusicSwitch, TranslationMode};
 use crate::overlay::OverlaySettings;
 use crate::voiceid::MatchSettings;
 use anyhow::{Context, Result};
@@ -40,6 +40,8 @@ pub struct Settings {
     /// [Claude] 1.0.9: minimizing takes Salin off the taskbar into the
     /// tray (on when missing).
     pub minimize_to_tray: bool,
+    /// [Claude] gemini-test: Whisper (when missing), Gemini or both.
+    pub engine: EngineChoice,
 }
 
 impl Default for Settings {
@@ -58,6 +60,7 @@ impl Default for Settings {
             dock: crate::dock::DockState::default(),
             music: MusicSwitch::Off,
             minimize_to_tray: true,
+            engine: EngineChoice::Whisper,
         }
     }
 }

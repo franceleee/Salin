@@ -9,6 +9,17 @@ pub enum TranslationMode {
     Manual,
 }
 
+/// [Claude] gemini-test: which engine translates: Whisper on this PC,
+/// Gemini Live Translate in the cloud, or both side by side (to compare).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineChoice {
+    #[default]
+    Whisper,
+    Gemini,
+    Race,
+}
+
 /// [Claude] 1.0.6: Music mode: lyrics of songs (On), off (speech only), or
 /// on by itself while a song plays (Auto).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
