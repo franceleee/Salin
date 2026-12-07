@@ -10,6 +10,7 @@ use crate::model;
 use crate::music;
 use crate::songs::{self, Library};
 use crate::songs_page::SongsPage;
+use crate::speech;
 use crate::overlay::{self, BackgroundStyle, OverlaySettings, OverlayState, SharedOverlay, TextAlign};
 use crate::settings::{self, Settings};
 use crate::tabs::{self, MainTab};
@@ -140,6 +141,12 @@ pub struct SalinApp {
     model_setup: Option<simple::ModelSetup>,
     /// [Claude] 1.0.13 (Franz): the Gemini setup popup, while open.
     gemini_setup: Option<gemini_setup::GeminiSetup>,
+    /// [Claude] 1.0.17 (Franz): Live > Voice (saved); the running voice
+    /// (switch and volume shared with the player) while a Gemini session
+    /// speaks; the outputs listed in Voice (read when first shown).
+    speech: speech::SpeechSettings,
+    speech_live: Option<speech::Live>,
+    output_devices: Option<Result<Vec<(String, String)>, String>>,
 }
 
 impl SalinApp {
@@ -196,6 +203,7 @@ impl SalinApp {
         let developer_mode = saved.developer_mode;
         let full_app = saved.full_app;
         let saved_layout = (saved.layout, saved.live_split, saved.media_split);
+        let saved_speech = saved.speech.clone();
         // [Claude] 1.0.11: Race is a developer tool; outside developer mode
         // a saved Race becomes Automatic.
         let engine = if saved.engine == EngineChoice::Race && !developer_mode { EngineChoice::Auto } else { saved.engine };
@@ -291,6 +299,9 @@ impl SalinApp {
             default_model_dir,
             model_setup: None,
             gemini_setup: None,
+            speech: saved_speech,
+            speech_live: None,
+            output_devices: None,
         }
     }
 
@@ -343,6 +354,8 @@ impl SalinApp {
                     self.started_at = Some(Instant::now());
                     if let (Some(audio_tx), Some(stop)) = (self.pending_audio_tx.take(), self.stop_flag.clone()) {
                         let events = self.events_tx.clone();
+                        // [Claude] 1.0.17: while the voice speaks, Salin's own sound is left out.
+                        let leave_out_salin = self.speech_live.as_ref().map(|live| live.allowed.clone());
                         // [Claude] gemini-test debugging: SALIN_DEBUG_WAV feeds a 16 kHz mono WAV instead of the PC's sound.
                         if let Ok(wav) = std::env::var("SALIN_DEBUG_WAV") {
                             if let Ok(handle) = thread::Builder::new().name("salin-debug-wav".to_owned()).spawn(move || debug_feed_wav(&wav, audio_tx, stop)) {
@@ -353,7 +366,7 @@ impl SalinApp {
                         let handle = thread::Builder::new()
                             .name("salin-system-audio".to_owned())
                             .spawn(move || {
-                                if let Err(error) = audio::run_system_loopback(stop.clone(), audio_tx, events.clone()) {
+                                if let Err(error) = audio::run_system_loopback(stop.clone(), audio_tx, events.clone(), leave_out_salin) {
                                     let _ = events.send(UiEvent::Error(format!("System audio capture failed: {error:#}")));
                                     stop.store(true, Ordering::Relaxed);
                                 }
@@ -419,6 +432,7 @@ impl SalinApp {
                 UiEvent::Music { active, song, known } => self.music_now = active.then_some((song, known)),
                 UiEvent::SessionStopped => {
                     self.music_now = None;
+                    self.speech_live = None;
                     self.running = false;
                     self.starting = false;
                     self.stop_flag = None;
@@ -504,6 +518,7 @@ impl SalinApp {
             }
         };
         self.race = None;
+        self.speech_live = None;
         self.last_error = None;
         self.entries.clear();
         self.partial.clear();
@@ -530,8 +545,22 @@ impl SalinApp {
                 let events = self.events_tx.clone();
                 let thread_stop = stop.clone();
                 self.status = "Connecting to Gemini".to_owned();
+                // [Claude] 1.0.17 (Franz): the translated voice, when Voice is on at Start.
+                let mut voice_out = None;
+                if self.speech.enabled {
+                    let live = speech::Live::new(true, self.speech.volume);
+                    let (voice_tx, voice_rx) = mpsc::channel::<Vec<f32>>();
+                    match speech::spawn_player(self.speech.device.clone(), live.clone(), voice_rx, stop.clone(), self.events_tx.clone()) {
+                        Ok(handle) => {
+                            self.workers.push(handle);
+                            self.speech_live = Some(live);
+                            voice_out = Some(gemini::VoiceOut { voice: self.speech.voice.clone(), audio: voice_tx });
+                        }
+                        Err(error) => self.warning = Some(format!("The translated voice could not start (the subtitles go on): {error}")),
+                    }
+                }
                 match thread::Builder::new().name("salin-gemini-worker".to_owned()).spawn(move || {
-                    if let Err(error) = gemini::run_gemini_worker(key, "en".to_owned(), audio_rx, events.clone(), thread_stop.clone()) {
+                    if let Err(error) = gemini::run_gemini_worker(key, "en".to_owned(), audio_rx, events.clone(), thread_stop.clone(), voice_out) {
                         let _ = events.send(UiEvent::Error(format!("Gemini engine failed: {error:#}")));
                         thread_stop.store(true, Ordering::Relaxed);
                     }
@@ -560,7 +589,7 @@ impl SalinApp {
                         race::spawn_relay(race::Racer::Gemini, gemini_events_rx, out, log, gate)?,
                     ];
                     handles.push(thread::Builder::new().name("salin-gemini-worker".to_owned()).spawn(move || {
-                        if let Err(error) = gemini::run_gemini_worker(key, "en".to_owned(), gemini_audio_rx, gemini_events_tx.clone(), thread_stop.clone()) {
+                        if let Err(error) = gemini::run_gemini_worker(key, "en".to_owned(), gemini_audio_rx, gemini_events_tx.clone(), thread_stop.clone(), None) {
                             let _ = gemini_events_tx.send(UiEvent::Error(format!("Gemini engine failed: {error:#}")));
                             thread_stop.store(true, Ordering::Relaxed);
                         }
@@ -1164,8 +1193,9 @@ impl SalinApp {
         if !self.model_ready {
             self.model_download_block(ui);
         }
-        controls::flow_sections(ui, "salin_translate", 5, SECTION_WIDTH, |ui, i| match i {
+        controls::flow_sections(ui, "salin_translate", 6, SECTION_WIDTH, |ui, i| match i {
             4 => self.engine_section(ui),
+            5 => self.voice_section(ui),
             0 => {
                 controls::section_title(ui, "Translate");
                 let modes = vec![
@@ -1384,6 +1414,60 @@ impl SalinApp {
         }
     }
 
+    /// [Claude] 1.0.17 (Franz): Voice: Gemini speaks the translation.
+    fn voice_section(&mut self, ui: &mut egui::Ui) {
+        controls::section_title(ui, "Voice");
+        self.voice_switch(ui);
+        let voices: Vec<(String, String)> = speech::VOICES.iter().map(|(name, label)| (name.to_string(), label.to_string())).collect();
+        controls::dropdown_row(ui, "salin_voice_name", "Voice", "Which of Google's voices speaks. Like the speaker: Gemini copies each speaker's own voice (it can drift after long pauses). A named voice is the same for everyone.", &mut self.speech.voice, &voices);
+        if self.output_devices.is_none() {
+            self.output_devices = Some(std::thread::spawn(speech::output_devices).join().map_err(|_| "listing the outputs failed".to_owned()).and_then(|r| r.map_err(|e| format!("{e:#}"))));
+        }
+        let mut outputs: Vec<(Option<String>, String)> = vec![(None, "Windows default output".to_owned())];
+        if let Some(Ok(list)) = &self.output_devices {
+            outputs.extend(list.iter().map(|(id, name)| (Some(id.clone()), name.clone())));
+        }
+        if let Some(id) = &self.speech.device {
+            if !outputs.iter().any(|(o, _)| o.as_ref() == Some(id)) {
+                outputs.push((Some(id.clone()), "Saved output (not connected)".to_owned()));
+            }
+        }
+        controls::dropdown_row(ui, "salin_voice_output", "Output", "Where the voice plays: speakers, headphones or another output.", &mut self.speech.device, &outputs);
+        if let Some(Err(error)) = &self.output_devices {
+            ui.label(RichText::new(format!("The outputs could not be listed: {error}")).size(10.0).color(Color32::from_rgb(230, 170, 60)));
+        }
+        if ui.small_button("Refresh outputs").on_hover_text("Lists the outputs again, for headphones plugged in after Salin opened.").clicked() {
+            self.output_devices = None;
+        }
+        controls::slider_percent(ui, &mut self.speech.volume, "Volume", "How loud the voice is. Changes at once.", 1.0);
+        let mut notes = vec!["Voice and Output are used from the next Start; the switch and Volume change at once. Speech already in English is not spoken again.".to_owned()];
+        notes.push("While the voice is on, Salin doesn't listen to its own sound (the voice, and the Media player too), so the voice is never translated again.".to_owned());
+        ui.label(RichText::new(notes.join(" ")).size(10.0).color(theme::muted()));
+    }
+
+    /// [Claude] 1.0.17: the Speak the translation switch (full app and Simple mode).
+    pub(in crate::app) fn voice_switch(&mut self, ui: &mut egui::Ui) {
+        ui.checkbox(&mut self.speech.enabled, "Speak the translation").on_hover_text("Gemini reads the English translation aloud in a Google voice, about a second behind the speaker. Needs the Gemini engine.");
+        let gemini = self.active_engine() == EngineChoice::Gemini;
+        let note = if !self.speech.enabled {
+            None
+        } else if !gemini {
+            Some("The voice needs the Gemini engine (Engine). Whisper writes subtitles only.")
+        } else if (self.running || self.starting) && self.speech_live.is_none() {
+            Some("The voice starts at the next Start.")
+        } else {
+            None
+        };
+        if let Some(note) = note {
+            ui.label(RichText::new(note).size(10.0).color(Color32::from_rgb(230, 170, 60)));
+        }
+        if let Some(live) = &self.speech_live {
+            if !live.allowed.load(Ordering::Relaxed) {
+                ui.label(RichText::new("Muted for this session: Windows could not leave Salin's own sound out of what it listens to.").size(10.0).color(Color32::from_rgb(230, 170, 60)));
+            }
+        }
+    }
+
     /// [Claude] 1.0.11: the App group on Live (was the Settings tab): models,
     /// tray and developer mode (with the race).
     fn settings_tab(&mut self, ui: &mut egui::Ui) {
@@ -1576,6 +1660,7 @@ impl SalinApp {
             media_split: self.media_split,
             full_app: self.full_app,
             model_folder: (self.model_dir != self.default_model_dir).then(|| self.model_dir.clone()),
+            speech: self.speech.clone(),
         }
     }
 
@@ -1669,6 +1754,10 @@ impl eframe::App for SalinApp {
             debug_line(&format!("autostart: status {:?}, error {:?}", self.status, self.last_error));
         }
         self.poll_events();
+        // [Claude] 1.0.17: the Voice switch and Volume reach the player at once.
+        if let Some(live) = &self.speech_live {
+            live.set(self.speech.enabled, self.speech.volume);
+        }
         self.join_finished_workers();
         self.tray_frame(ctx, frame);
         if let Some(problem) = crate::gemini_key::take_load_problem() {

@@ -10,12 +10,18 @@ const TARGET_RATE: usize = 16_000;
 const BLOCK_SAMPLES: usize = TARGET_RATE / 10;
 
 #[cfg(windows)]
+/// [Claude] 1.0.17: `leave_out_salin` (while the Gemini voice is on): capture
+/// every program but Salin, so the voice is never heard and translated again.
+/// If Windows can't do that (it needs Windows 10 2004 or newer), the flag is
+/// cleared (the voice is muted), a warning is shown and the whole PC is
+/// captured as before.
 pub fn run_system_loopback(
     stop: Arc<AtomicBool>,
     audio_tx: SyncSender<Vec<f32>>,
     events: mpsc::Sender<UiEvent>,
+    leave_out_salin: Option<Arc<AtomicBool>>,
 ) -> Result<()> {
-    use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat, initialize_mta};
+    use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat, initialize_mta};
 
     let com_result = initialize_mta();
     if com_result.is_err() {
@@ -33,20 +39,41 @@ pub fn run_system_loopback(
     // Declared before all WASAPI objects so those objects are dropped first.
     let _com_apartment = ComApartmentGuard;
 
-    let device = DeviceEnumerator::new()
-        .context("could not enumerate Windows audio devices")?
-        .get_default_device(Direction::Render)
-        .context("could not find the default playback device")?;
-    let mut client = device.get_iaudioclient().context("could not open the playback audio endpoint")?;
     let format = WaveFormat::new(32, 32, SampleType::Float, TARGET_RATE, 1, None);
     let mode = StreamMode::EventsShared {
         autoconvert: true,
         buffer_duration_hns: 500_000,
     };
-    // A render endpoint plus Capture direction tells WASAPI to use system loopback.
-    client
-        .initialize_client(&format, Direction::Capture, mode, None)
-        .context("could not start shared-mode system audio loopback")?;
+    // [Claude] 1.0.17: every process except Salin's own (and its children).
+    let mut client = None;
+    if let Some(voice_on) = &leave_out_salin {
+        let attempt = AudioClient::new_application_loopback_client(std::process::id(), false)
+            .map_err(anyhow::Error::from)
+            .and_then(|mut c| c.initialize_client(&format, Direction::Capture, mode.clone(), None).map(|_| c).map_err(anyhow::Error::from));
+        match attempt {
+            Ok(c) => client = Some(c),
+            Err(error) => {
+                voice_on.store(false, Ordering::Relaxed);
+                let _ = events.send(UiEvent::Warning(format!(
+                    "The translated voice is muted for this session: Windows could not leave Salin's own sound out of what Salin listens to ({error}), so the voice would be translated again. This needs Windows 10 version 2004 or newer."
+                )));
+            }
+        }
+    }
+    let client = match client {
+        Some(c) => c,
+        None => {
+            let device = DeviceEnumerator::new()
+                .context("could not enumerate Windows audio devices")?
+                .get_default_device(Direction::Render)
+                .context("could not find the default playback device")?;
+            let mut c = device.get_iaudioclient().context("could not open the playback audio endpoint")?;
+            // A render endpoint plus Capture direction tells WASAPI to use system loopback.
+            c.initialize_client(&format, Direction::Capture, mode, None)
+                .context("could not start shared-mode system audio loopback")?;
+            c
+        }
+    };
     let event = client.set_get_eventhandle().context("could not create the audio event handle")?;
     let capture = client.get_audiocaptureclient().context("could not open the audio capture stream")?;
     client.start_stream().context("could not start capturing system audio")?;
@@ -116,7 +143,58 @@ pub fn run_system_loopback(
     _stop: Arc<AtomicBool>,
     _audio_tx: SyncSender<Vec<f32>>,
     _events: mpsc::Sender<UiEvent>,
+    _leave_out_salin: Option<Arc<AtomicBool>>,
 ) -> Result<()> {
     anyhow::bail!("Salin's system-audio capture currently requires Windows 10 or 11")
 }
 
+
+
+/// [Claude] 1.0.17: on a real PC: Salin plays a quiet 1 kHz tone through the
+/// voice player for about 1.5 s. Capturing the whole PC hears it; capturing
+/// with Salin left out does not. Makes a short beep (at the PC's own volume).
+/// cargo test --release salins_own_sound_is_left_out -- --ignored --nocapture
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn tone_level(leave_out: Option<Arc<AtomicBool>>) -> f32 {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (audio_tx, audio_rx) = mpsc::sync_channel(600);
+        let (events_tx, events_rx) = mpsc::channel();
+        let (voice_tx, voice_rx) = mpsc::channel();
+        let live = crate::speech::Live::new(true, 1.0);
+        let player = crate::speech::spawn_player(None, live, voice_rx, stop.clone(), events_tx.clone()).unwrap();
+        let capture_stop = stop.clone();
+        let capture = std::thread::spawn(move || run_system_loopback(capture_stop, audio_tx, events_tx, leave_out));
+        std::thread::sleep(Duration::from_millis(300));
+        let tone: Vec<f32> = (0..crate::speech::RATE * 3 / 2).map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 1000.0 / crate::speech::RATE as f32).sin()).collect();
+        voice_tx.send(tone).unwrap();
+        std::thread::sleep(Duration::from_millis(1200));
+        stop.store(true, Ordering::Relaxed);
+        drop(voice_tx);
+        player.join().unwrap();
+        capture.join().unwrap().unwrap();
+        for event in events_rx.try_iter() {
+            if let UiEvent::Warning(w) = event { println!("warning: {w}"); }
+        }
+        let blocks: Vec<Vec<f32>> = audio_rx.try_iter().collect();
+        let samples: Vec<f32> = blocks.into_iter().flatten().collect();
+        // The loudest 100 ms while the tone played.
+        samples.chunks(1600).map(|b| (b.iter().map(|s| s * s).sum::<f32>() / b.len().max(1) as f32).sqrt()).fold(0.0, f32::max)
+    }
+
+    #[test]
+    #[ignore]
+    fn salins_own_sound_is_left_out() {
+        let whole = tone_level(None);
+        let allowed = Arc::new(AtomicBool::new(true));
+        let left_out = tone_level(Some(allowed.clone()));
+        println!("loudest 100 ms: whole PC {whole:.6}, Salin left out {left_out:.6}");
+        assert!(allowed.load(Ordering::Relaxed), "Windows could not leave Salin out");
+        // Windows captures after the PC's volume, so a low volume gives a faint tone.
+        assert!(whole > 0.0001, "the tone was not heard at all (volume at 0 or muted?), so this proves nothing");
+        assert!(left_out < whole * 0.1, "Salin's own tone was still captured");
+    }
+}

@@ -21,6 +21,7 @@ mod race;
 mod settings;
 mod songs;
 mod songs_page;
+mod speech;
 mod tabs;
 mod speakers;
 mod theme;

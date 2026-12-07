@@ -3,9 +3,12 @@
 //!
 //! The PC audio (16 kHz mono, 100 ms blocks) is streamed as 16-bit PCM over
 //! the Gemini Live API WebSocket to `gemini-4-live-translate`. The model
-//! sends back translated speech (ignored here) and a text transcript of it
+//! sends back translated speech and a text transcript of it
 //! (outputTranscription), which becomes Salin's lines. Unlike Whisper, the
 //! audio leaves this PC.
+//!
+//! [Claude] 1.0.17 (Franz): the translated speech is played when Live > Voice
+//! is on (speech.rs); otherwise it is ignored, as before.
 //!
 //! [Claude] 1.0.13: the key is the one saved by the Gemini setup
 //! (gemini_key.rs), else the GEMINI_API_KEY environment variable; it is
@@ -47,7 +50,7 @@ fn scrub(message: String, key: &str) -> String {
     if key.is_empty() { message } else { message.replace(key, "***") }
 }
 
-fn setup_message(target: &str, handle: Option<&str>, resumption: bool) -> Value {
+fn setup_message(target: &str, voice: &str, handle: Option<&str>, resumption: bool) -> Value {
     let mut setup = json!({
         "model": MODEL,
         "generationConfig": {
@@ -57,6 +60,10 @@ fn setup_message(target: &str, handle: Option<&str>, resumption: bool) -> Value 
         "inputAudioTranscription": {},
         "outputAudioTranscription": {}
     });
+    // [Claude] 1.0.17: a preset voice; without one Gemini copies each speaker's voice.
+    if !voice.is_empty() {
+        setup["generationConfig"]["speechConfig"] = json!({ "voiceConfig": { "prebuiltVoiceConfig": { "voiceName": voice } } });
+    }
     if resumption {
         setup["sessionResumption"] = match handle {
             Some(handle) => json!({ "handle": handle }),
@@ -117,6 +124,8 @@ pub struct Parsed {
     pub go_away: bool,
     pub new_handle: Option<String>,
     pub error: Option<String>,
+    /// [Claude] 1.0.17: pieces of the translated speech: (base64 PCM, mimeType).
+    pub audio: Vec<(String, String)>,
 }
 
 pub fn parse(text: &str) -> Parsed {
@@ -137,6 +146,17 @@ pub fn parse(text: &str) -> Parsed {
         if let Some(code) = content.pointer("/inputTranscription/languageCode").and_then(Value::as_str) {
             if !code.is_empty() {
                 out.language = Some(code.to_owned());
+            }
+        }
+        if let Some(parts) = content.pointer("/modelTurn/parts").and_then(Value::as_array) {
+            for part in parts {
+                let Some(inline) = part.get("inlineData") else { continue };
+                let mime = inline.get("mimeType").and_then(Value::as_str).unwrap_or("audio/pcm");
+                if let Some(data) = inline.get("data").and_then(Value::as_str) {
+                    if mime.starts_with("audio/") && !data.is_empty() {
+                        out.audio.push((data.to_owned(), mime.to_owned()));
+                    }
+                }
             }
         }
         let flag = |name: &str| content.get(name).and_then(Value::as_bool).unwrap_or(false);
@@ -212,11 +232,11 @@ impl LineBuilder {
     }
 }
 
-fn connect(key: &str, target: &str, handle: Option<&str>, resumption: bool) -> Result<Socket> {
+fn connect(key: &str, target: &str, voice: &str, handle: Option<&str>, resumption: bool) -> Result<Socket> {
     let url = format!("{ENDPOINT}?key={key}");
     let (mut socket, _) = tungstenite::connect(url.as_str()).map_err(|e| anyhow!(scrub(format!("could not connect to Gemini: {e}"), key)))?;
     socket
-        .send(Message::Text(setup_message(target, handle, resumption).to_string().into()))
+        .send(Message::Text(setup_message(target, voice, handle, resumption).to_string().into()))
         .map_err(|e| anyhow!(scrub(format!("could not send the setup to Gemini: {e}"), key)))?;
     set_read_timeout(&socket, Duration::from_millis(200));
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -268,16 +288,23 @@ fn language_name(code: &str) -> String {
     }).unwrap_or_else(|| code.to_owned())
 }
 
+/// [Claude] 1.0.17: where the translated speech goes, and the voice asked for.
+pub struct VoiceOut {
+    pub voice: String,
+    pub audio: Sender<Vec<f32>>,
+}
+
 /// Streams the audio to Gemini until stop is set or the audio ends.
-pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32>>, events: Sender<UiEvent>, stop: Arc<AtomicBool>) -> Result<()> {
+pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32>>, events: Sender<UiEvent>, stop: Arc<AtomicBool>, speech: Option<VoiceOut>) -> Result<()> {
     let _ = events.send(UiEvent::Status("Connecting to Gemini".to_owned()));
+    let voice = speech.as_ref().map(|s| s.voice.clone()).unwrap_or_default();
     let mut resumption = true;
-    let mut socket = match connect(&key, &target, None, true) {
+    let mut socket = match connect(&key, &target, &voice, None, true) {
         Ok(socket) => socket,
         Err(first) => {
             // The translate model may not take session resumption; try once without.
             resumption = false;
-            connect(&key, &target, None, false).map_err(|second| anyhow!("{first:#}; without session resumption: {second:#}"))?
+            connect(&key, &target, &voice, None, false).map_err(|second| anyhow!("{first:#}; without session resumption: {second:#}"))?
         }
     };
     let _ = events.send(UiEvent::EngineReady { backend: "Gemini (cloud)".to_owned() });
@@ -357,6 +384,16 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
                             language = Some(code);
                         }
                     }
+                    // [Claude] 1.0.17: the translated speech, unless the speaker was already speaking English.
+                    if let Some(out) = &speech {
+                        if crate::speech::speak_language(language.as_deref()) {
+                            for (data, mime) in &parsed.audio {
+                                if let Some(samples) = crate::speech::decode_pcm16(data) {
+                                    let _ = out.audio.send(crate::speech::to_rate(samples, crate::speech::rate_of(mime)));
+                                }
+                            }
+                        }
+                    }
                     if let Some(piece) = parsed.output_text {
                         line.add(&piece, now);
                         let _ = events.send(UiEvent::Partial(line.shown()));
@@ -396,7 +433,7 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
             let _ = socket.close(None);
             let _ = events.send(UiEvent::Status("Gemini asked to reconnect; reconnecting".to_owned()));
             loop {
-                match connect(&key, &target, handle.as_deref(), resumption) {
+                match connect(&key, &target, &voice, handle.as_deref(), resumption) {
                     Ok(next) => { socket = next; reconnects = 0; break; }
                     Err(e) => {
                         reconnects += 1;
@@ -425,13 +462,17 @@ mod tests {
 
     #[test]
     fn setup_puts_transcription_beside_generation_config() {
-        let setup = setup_message("en", None, true);
+        let setup = setup_message("en", "", None, true);
         assert_eq!(setup["setup"]["model"], MODEL);
         assert_eq!(setup["setup"]["generationConfig"]["translationConfig"]["targetLanguageCode"], "en");
         assert!(setup["setup"]["outputAudioTranscription"].is_object());
         assert!(setup["setup"]["sessionResumption"].is_object());
-        assert!(setup_message("en", None, false)["setup"].get("sessionResumption").is_none());
-        assert_eq!(setup_message("en", Some("h1"), true)["setup"]["sessionResumption"]["handle"], "h1");
+        assert!(setup_message("en", "", None, false)["setup"].get("sessionResumption").is_none());
+        assert_eq!(setup_message("en", "", Some("h1"), true)["setup"]["sessionResumption"]["handle"], "h1");
+        // [Claude] 1.0.17: no voice named: Gemini copies the speaker's; a preset sits beside translationConfig.
+        assert!(setup["setup"]["generationConfig"].get("speechConfig").is_none());
+        let kore = setup_message("en", "Kore", None, true);
+        assert_eq!(kore["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore");
     }
 
     #[test]
@@ -451,6 +492,10 @@ mod tests {
         assert!(parse(r#"{"goAway":{"timeLeft":"10s"}}"#).go_away);
         assert_eq!(parse(r#"{"sessionResumptionUpdate":{"newHandle":"abc","resumable":true}}"#).new_handle.as_deref(), Some("abc"));
         assert!(parse("not json").error.is_some());
+        // [Claude] 1.0.17: the translated speech is read from modelTurn.
+        let a = parse(r#"{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AAD/fw=="}},{"text":"x"}]}}}"#);
+        assert_eq!(a.audio, vec![("AAD/fw==".to_owned(), "audio/pcm;rate=24000".to_owned())]);
+        assert!(parse(r#"{"serverContent":{"turnComplete":true}}"#).audio.is_empty());
     }
 
     #[test]
@@ -495,7 +540,10 @@ mod tests {
         let (events_tx, events_rx) = std::sync::mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
-        let worker = std::thread::spawn(move || run_gemini_worker(key, "en".to_owned(), audio_rx, events_tx, worker_stop));
+        // [Claude] 1.0.17: SALIN_TEST_VOICE (a preset name, or empty) asks for the voice; the speech that comes back is counted.
+        let (voice_tx, voice_rx) = std::sync::mpsc::channel::<Vec<f32>>();
+        let speech = std::env::var("SALIN_TEST_VOICE").ok().map(|voice| VoiceOut { voice, audio: voice_tx });
+        let worker = std::thread::spawn(move || run_gemini_worker(key, "en".to_owned(), audio_rx, events_tx, worker_stop, speech));
         let t0 = Instant::now();
         let feeder = std::thread::spawn(move || {
             for (i, block) in samples.chunks(1600).enumerate() {
@@ -517,6 +565,8 @@ mod tests {
         }
         feeder.join().unwrap();
         worker.join().unwrap().unwrap();
+        let spoken: usize = voice_rx.try_iter().map(|b| b.len()).sum();
+        println!("speech received: {:.1} s", spoken as f32 / crate::speech::RATE as f32);
         let _ = stop;
     }
 }

@@ -21,6 +21,7 @@ Salin opens in Simple mode until you press **Open the full app**. It is one page
 
 - **Engine**: Automatic, Whisper (on this PC) or Gemini (Google's cloud), the same choice as the full app's Engine (see **Engine**). Without an NVIDIA graphics card Whisper is slow (about 20 seconds a line on a laptop processor), so **Set up Gemini…** is here too. With Gemini, **Start** works without the Whisper model.
 - **Install model**: shown near the top until the speech model is installed, when Whisper is the engine (with Gemini it moves down and says it is only needed for Whisper). **Install model…** asks whether to install Whisper automatically, then which folder to keep it in (the suggested folder is filled in; type another or press **Browse…**). Salin checks that it can save files there and that the drive has room, then downloads the model. Once it is installed, this part says so and shows the folder.
+- **Voice**: **Speak the translation**, Gemini reading the English aloud (see **Voice** under Engine). The voice, output and volume are picked in the full app.
 - **Start**: starts and stops the live subtitles.
 - **Captions**: every English line, newest at the bottom. With room (the Wide layout, a window at least 900 px wide) they sit on the left and the settings on the right. While the floating overlay is on, the subtitles show there instead.
 - **Subtitle overlay**: **Show subtitles over other windows**, **Show only the line being spoken**, **Lock it in place**, **Hide its buttons until I point at it**, **Keep the box the same size**, and **Text size**.
@@ -102,6 +103,19 @@ Picking **Gemini** without a key, pressing **Set up Gemini…** under Engine, or
 4. **Check the key**: Salin asks Google whether the key works and says so plainly (for example "Google says this key is not valid"). A key that works is saved in **Windows Credential Manager** for your Windows account, not in `settings.json`. **Done** picks Gemini as the engine.
 
 Under Engine, **Change key…** pastes a new key and **Remove key** deletes the saved one from this PC. A `GEMINI_API_KEY` environment variable still works too; a key saved with Set up Gemini is used first. Google sets the key's limits and any charges; AI Studio shows them.
+
+### Voice
+
+**Live > Translation > Voice** (and **Voice** in Simple mode): with the **Gemini** engine, Salin can read the English translation aloud in one of Google's voices, about a second behind the speaker. Gemini makes the speech together with the subtitles, so it costs no extra step. Whisper writes subtitles only; with Whisper the switch says the voice needs Gemini.
+
+- **Speak the translation**: on or off. It changes at once while Salin runs (when it was on at Start).
+- **Voice**: **Like the speaker** (Gemini copies each speaker's own voice; it can drift after long pauses or when people talk over each other) or a named Google voice (Kore, Aoede, Leda, Zephyr, Puck, Charon, Fenrir, Orus), the same for everyone. Used from the next Start.
+- **Output**: the Windows default output, or any speakers or headphones on the PC (**Refresh outputs** after plugging some in). Used from the next Start. If the saved output isn't connected, the default output is used and Salin says so.
+- **Volume**: how loud the voice is. Changes at once.
+- Speech that is already in English is not spoken again.
+- The voice stays live: if it falls more than 4 seconds behind, the oldest part is skipped.
+
+While the voice is on, Salin listens to every program on the PC except itself, so its own voice is never translated again. That also leaves out the sound of Salin's own Media player for that session. This needs Windows 10 version 2004 or newer; if Windows can't do it, the voice is muted for that session and Salin says why.
 
 ## Developer mode
 
@@ -369,7 +383,7 @@ Salin remembers the window's size (and whether it was maximized), the tab and Me
 
 ## Privacy and files
 
-- With **Whisper** (and with **Automatic** when it picks Whisper), no cloud service is used. With **Gemini**, the PC's sound is sent to Google while Salin runs (Set up Gemini says so once). The only downloads are the models, each checked before use: the speech model and speech detector, the voiceprint model, and for VoiceID's automatic features the speaker-finding model and the two voice isolation models.
+- With **Whisper** (and with **Automatic** when it picks Whisper), no cloud service is used. With **Gemini**, the PC's sound is sent to Google while Salin runs (Set up Gemini says so once); the spoken translation (Voice) comes back from Google with the subtitles. The only downloads are the models, each checked before use: the speech model and speech detector, the voiceprint model, and for VoiceID's automatic features the speaker-finding model and the two voice isolation models.
 - Salin's files are in its own folder: `models` (all the models, unless you picked another folder in **Install model**), `settings.json`, and `voiceid` (VoiceID cards). A Gemini key saved with **Set up Gemini** is in Windows Credential Manager, under "Salin/Gemini API key".
 - Uninstalling with `Uninstall-Salin.ps1` keeps the models, settings and VoiceID cards. Add `-RemoveModel` to remove them too.
 

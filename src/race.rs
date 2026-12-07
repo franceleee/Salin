@@ -427,7 +427,7 @@ mod tests {
         if let Some(key) = crate::gemini::api_key() {
             println!("using the real Gemini");
             std::thread::spawn(move || {
-                if let Err(e) = crate::gemini::run_gemini_worker(key, "en".into(), g_audio_rx, g_events_tx.clone(), g_stop) {
+                if let Err(e) = crate::gemini::run_gemini_worker(key, "en".into(), g_audio_rx, g_events_tx.clone(), g_stop, None) {
                     let _ = g_events_tx.send(UiEvent::Error(format!("{e:#}")));
                 }
                 let _ = g_events_tx.send(UiEvent::SessionStopped);

@@ -143,6 +143,7 @@ impl SalinApp {
     /// this column too (one-column page).
     fn simple_settings(&mut self, ui: &mut egui::Ui, captions: bool) {
         self.simple_engine(ui);
+        self.simple_voice(ui);
         let install_first = !self.model_ready && self.active_engine() == EngineChoice::Whisper;
         if install_first {
             self.simple_install(ui);
@@ -198,6 +199,13 @@ impl SalinApp {
         simple_title(ui, "Engine", "What turns the sound into English subtitles. Whisper runs on this PC; Gemini runs in Google's cloud and is much faster on PCs without an NVIDIA graphics card.");
         self.engine_picker(ui, "salin_simple_engine", false);
         self.gemini_key_row(ui);
+    }
+
+    /// [Claude] 1.0.17 (Franz): one switch; the voice, output and volume are in the full app.
+    fn simple_voice(&mut self, ui: &mut egui::Ui) {
+        simple_title(ui, "Voice", "Gemini can read the English translation aloud in a Google voice, about a second behind the speaker.");
+        self.voice_switch(ui);
+        note(ui, "Pick the voice, the output and the volume in the full app (Live > Voice).", "Where the other voice settings are.");
     }
 
     fn simple_install(&mut self, ui: &mut egui::Ui) {

@@ -1,3 +1,24 @@
+# Salin 1.0.17 — Voice: Gemini reads the translation aloud
+
+## What changed in 1.0.17 (Franz, 2026-12-07)
+
+Request: a panel for live translation with a real-time voice using Google's voices. Agreed in chat: Gemini only (no voice for Whisper, "keep it simple"), and Gemini's voice must not be heard and translated again. Lowering the original sound while the voice speaks was left out.
+
+- **Branch**: 1.0.17, made from 1.0.16 (it contained all of main).
+- **`src/speech.rs`** (new): `SpeechSettings` (saved as `speech` in settings.json: `enabled`, `voice`, `device`, `volume`; off when missing), `VOICES` (Like the speaker = no speechConfig, so Gemini's instant voice replication; Kore, Aoede, Leda, Zephyr, Puck, Charon, Fenrir, Orus), `Live` (switch, volume and `allowed` shared with the player), `decode_pcm16`, `rate_of`/`to_rate` (24 kHz expected), `trim_backlog` (MAX_BACKLOG 4 s, oldest dropped), `speak_language` (no voice for speech already in English: echoTargetLanguage makes Gemini repeat it), `output_devices`, `spawn_player` (WASAPI shared render, 24 kHz mono float with autoconvert, on the picked output or the default; a missing output falls back to the default with a warning; a failure is a warning, the subtitles go on).
+- **`gemini.rs`**: `run_gemini_worker` takes `Option<VoiceOut>` (voice name + sender); `setup_message` adds `generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName` for a named voice; `parse` reads `serverContent.modelTurn.parts[].inlineData` audio. Race and tests pass None (no voice).
+- **`audio.rs`**: `run_system_loopback(…, leave_out_salin)`: while the voice is on, capture uses Windows process loopback with Salin's own process tree excluded (`AudioClient::new_application_loopback_client(pid, false)`). If Windows refuses (older than Windows 10 2004), `allowed` is cleared (voice muted for the session), a warning says why, and the whole PC is captured as before. With the voice off nothing changes. Side effect while the voice is on: Salin's own Media player is not heard by the capture either (stated in the Guide).
+- **UI**: Live > Translation > **Voice** (`voice_section`: Speak the translation, Voice, Output + Refresh outputs, Volume, notes), and **Voice** in Simple mode (the switch only, `voice_switch`). The switch and Volume apply at once (`update` pushes them to `Live`); Voice and Output from the next Start. Notes for Whisper ("needs the Gemini engine") and for switching on mid-session ("starts at the next Start").
+- **Docs**: GUIDE.md (Simple mode list, new "Voice" under Engine, Privacy line), README 1.0.17. **Version**: Cargo.toml 1.0.17 (sync_version.ps1).
+- **Not confirmed**: one user report (Google AI forum, on the older 3.5 preview model) says a named voice was accepted but ignored. Google's current docs for gemini-4-live-translate say it works. Not tried here.
+
+Validation (laptop, 2026-12-07):
+- `cargo test --release`: 112 passed, 0 failed, 14 ignored. New: speech (PCM reading, mimeType rate, backlog trimming, no voice for English, switch/volume/allowed, old settings have the voice off), gemini (speechConfig only with a named voice, audio parts read), settings round trip with speech. The Voice section and the Simple mode switch draw in the existing headless page tests.
+- `audio::tests::salins_own_sound_is_left_out` (ignored, real PC): Salin plays a 1 kHz tone through the voice player. Loudest 100 ms with the whole PC captured 0.005644, with Salin left out 0.000000: passed. The laptop's volume is at 4 % (Windows captures after the volume), so the first run's 0.01 threshold failed as inconclusive; the tone was made louder inside Salin and the threshold lowered.
+- `Build-Salin.ps1` (full release, CPU, 1.0.17): built. 7 compiler warnings, all in older code (theme.rs, events.rs, app.rs start button).
+- Two earlier runs failed: a compile error (`saved` used after move) and the inconclusive threshold above.
+- **Not tested**: a real Gemini session with the voice (no Salin Gemini key on the laptop): whether audio arrives at 24 kHz as documented, whether a named voice is honoured, how it sounds. Run on the desktop: `SALIN_TEST_VOICE=Kore SALIN_TEST_WAV=clip.wav cargo test --release gemini_on_a_real_clip -- --ignored --nocapture` (prints the seconds of speech received; the clip must not be English). The app on screen, the CUDA build.
+
 # Salin 1.0.16 — dropdowns sit with their names
 
 ## What changed in 1.0.16 (Franz, 2026-12-06)

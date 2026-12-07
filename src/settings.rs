@@ -64,6 +64,9 @@ pub struct Settings {
     /// [Claude] 1.0.13 (Franz): the folder the person picked for the speech
     /// models (all of Salin's models go there). None: <Salin's folder>\models.
     pub model_folder: Option<PathBuf>,
+    /// [Claude] 1.0.17 (Franz): Live > Voice, the Gemini engine's spoken
+    /// translation (off when missing).
+    pub speech: crate::speech::SpeechSettings,
 }
 
 /// [Claude] 1.0.11: a value this Salin can't read gives its default.
@@ -96,6 +99,7 @@ impl Default for Settings {
             media_split: crate::tabs::MEDIA_SPLIT,
             full_app: false,
             model_folder: None,
+            speech: crate::speech::SpeechSettings::default(),
         }
     }
 }
@@ -171,6 +175,7 @@ mod tests {
         settings.full_app = true;
         settings.overlay.fixed_size = true;
         settings.model_folder = Some(PathBuf::from("D:/Speech models"));
+        settings.speech = crate::speech::SpeechSettings { enabled: true, voice: "Kore".to_owned(), device: Some("{0.0.0.00000000}.{test}".to_owned()), volume: 0.5 };
         save(&path, &settings).unwrap();
         match load(&path) {
             Loaded::Ok(loaded) => assert_eq!(loaded, settings),
@@ -205,6 +210,8 @@ mod tests {
                 // models in Salin's own folder.
                 assert!(!loaded.full_app);
                 assert_eq!(loaded.model_folder, None);
+                // [Claude] 1.0.17: older files have the voice off.
+                assert_eq!(loaded.speech, crate::speech::SpeechSettings::default());
             }
             _ => panic!("partial settings did not load"),
         }
