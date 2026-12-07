@@ -1,14 +1,19 @@
-# Salin 1.0.17
+# Salin 1.0.18
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
 
+## 1.0.18: the voice finishes every sentence
+
+- The voice no longer skips ahead when it falls behind (1.0.17 dropped speech after 4 s, which cut sentences off). It finishes every sentence and catches up in the pauses; only 10 minutes behind would it skip, with a message.
+- Salin asks Gemini to finish speaking when new speech starts. If Gemini refuses that setting, Salin connects without it and says so; **Voice** shows how often Gemini still stopped its own voice.
+
 ## 1.0.17: Voice, Gemini reads the translation aloud
 
 - **Live > Translation > Voice** (and a switch in Simple mode): with the Gemini engine, **Speak the translation** plays Gemini's spoken English in a Google voice, about a second behind the speaker. Pick **Like the speaker** (Gemini copies each voice) or a named voice, the output (speakers, headphones) and the volume. Whisper stays subtitles only.
 - **No echo**: while the voice is on, Salin listens to every program except itself, so its own voice is never translated again (Windows 10 version 2004 or newer; otherwise the voice is muted for that session, with a note).
-- Speech already in English is not spoken again, and the voice skips ahead if it falls more than 4 s behind.
+- Speech already in English is not spoken again. (1.0.17 also skipped ahead when the voice fell 4 s behind; 1.0.18 removed that.)
 
 ## 1.0.15: new icon, Gemini in Simple mode, easier Google sign-in
 

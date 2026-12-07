@@ -113,7 +113,7 @@ Under Engine, **Change key…** pastes a new key and **Remove key** deletes the 
 - **Output**: the Windows default output, or any speakers or headphones on the PC (**Refresh outputs** after plugging some in). Used from the next Start. If the saved output isn't connected, the default output is used and Salin says so.
 - **Volume**: how loud the voice is. Changes at once.
 - Speech that is already in English is not spoken again.
-- The voice stays live: if it falls more than 4 seconds behind, the oldest part is skipped.
+- Every sentence is spoken to the end, never cut off. During long nonstop talk the voice falls behind and catches up in the pauses. Salin also asks Gemini to finish speaking when new speech starts; if Gemini still stops its own voice, Voice shows how many times it did this session. Only if the voice fell 10 minutes behind would the oldest part be skipped, with a message.
 
 While the voice is on, Salin listens to every program on the PC except itself, so its own voice is never translated again. That also leaves out the sound of Salin's own Media player for that session. This needs Windows 10 version 2004 or newer; if Windows can't do it, the voice is muted for that session and Salin says why.
 

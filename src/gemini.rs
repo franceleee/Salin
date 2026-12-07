@@ -50,7 +50,7 @@ fn scrub(message: String, key: &str) -> String {
     if key.is_empty() { message } else { message.replace(key, "***") }
 }
 
-fn setup_message(target: &str, voice: &str, handle: Option<&str>, resumption: bool) -> Value {
+fn setup_message(target: &str, voice: &str, no_interruption: bool, handle: Option<&str>, resumption: bool) -> Value {
     let mut setup = json!({
         "model": MODEL,
         "generationConfig": {
@@ -63,6 +63,10 @@ fn setup_message(target: &str, voice: &str, handle: Option<&str>, resumption: bo
     // [Claude] 1.0.17: a preset voice; without one Gemini copies each speaker's voice.
     if !voice.is_empty() {
         setup["generationConfig"]["speechConfig"] = json!({ "voiceConfig": { "prebuiltVoiceConfig": { "voiceName": voice } } });
+    }
+    // [Claude] 1.0.18 (Franz): new speech must not stop the voice mid-sentence.
+    if no_interruption {
+        setup["realtimeInputConfig"] = json!({ "activityHandling": "NO_INTERRUPTION" });
     }
     if resumption {
         setup["sessionResumption"] = match handle {
@@ -121,6 +125,8 @@ pub struct Parsed {
     pub language: Option<String>,
     /// The model finished a turn: the line is done.
     pub turn_done: bool,
+    /// [Claude] 1.0.18: the model stopped its own output (new speech came in).
+    pub interrupted: bool,
     pub go_away: bool,
     pub new_handle: Option<String>,
     pub error: Option<String>,
@@ -160,7 +166,8 @@ pub fn parse(text: &str) -> Parsed {
             }
         }
         let flag = |name: &str| content.get(name).and_then(Value::as_bool).unwrap_or(false);
-        out.turn_done = flag("turnComplete") || flag("generationComplete") || flag("interrupted");
+        out.interrupted = flag("interrupted");
+        out.turn_done = flag("turnComplete") || flag("generationComplete") || out.interrupted;
     }
     if value.get("goAway").is_some() {
         out.go_away = true;
@@ -232,11 +239,11 @@ impl LineBuilder {
     }
 }
 
-fn connect(key: &str, target: &str, voice: &str, handle: Option<&str>, resumption: bool) -> Result<Socket> {
+fn connect(key: &str, target: &str, voice: &str, no_interruption: bool, handle: Option<&str>, resumption: bool) -> Result<Socket> {
     let url = format!("{ENDPOINT}?key={key}");
     let (mut socket, _) = tungstenite::connect(url.as_str()).map_err(|e| anyhow!(scrub(format!("could not connect to Gemini: {e}"), key)))?;
     socket
-        .send(Message::Text(setup_message(target, voice, handle, resumption).to_string().into()))
+        .send(Message::Text(setup_message(target, voice, no_interruption, handle, resumption).to_string().into()))
         .map_err(|e| anyhow!(scrub(format!("could not send the setup to Gemini: {e}"), key)))?;
     set_read_timeout(&socket, Duration::from_millis(200));
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -292,21 +299,36 @@ fn language_name(code: &str) -> String {
 pub struct VoiceOut {
     pub voice: String,
     pub audio: Sender<Vec<f32>>,
+    /// [Claude] 1.0.18: counts the times Gemini stopped its own speech.
+    pub interruptions: Arc<std::sync::atomic::AtomicU32>,
 }
 
 /// Streams the audio to Gemini until stop is set or the audio ends.
 pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32>>, events: Sender<UiEvent>, stop: Arc<AtomicBool>, speech: Option<VoiceOut>) -> Result<()> {
     let _ = events.send(UiEvent::Status("Connecting to Gemini".to_owned()));
     let voice = speech.as_ref().map(|s| s.voice.clone()).unwrap_or_default();
-    let mut resumption = true;
-    let mut socket = match connect(&key, &target, &voice, None, true) {
-        Ok(socket) => socket,
-        Err(first) => {
-            // The translate model may not take session resumption; try once without.
-            resumption = false;
-            connect(&key, &target, &voice, None, false).map_err(|second| anyhow!("{first:#}; without session resumption: {second:#}"))?
+    // [Claude] 1.0.18: with the voice on, ask Gemini to finish speaking when
+    // new speech starts. The translate model may not take that or session
+    // resumption; each is dropped in turn if the setup is refused.
+    let quiet = speech.is_some();
+    let mut attempts = vec![(true, quiet), (false, quiet)];
+    if quiet {
+        attempts.extend([(true, false), (false, false)]);
+    }
+    let mut failures = Vec::new();
+    let mut connected = None;
+    for (with_resumption, no_interruption) in attempts {
+        match connect(&key, &target, &voice, no_interruption, None, with_resumption) {
+            Ok(socket) => { connected = Some((socket, with_resumption, no_interruption)); break; }
+            Err(e) => failures.push(format!("{e:#}")),
         }
+    }
+    let Some((mut socket, resumption, no_interruption)) = connected else {
+        bail!(failures.join("; then: "));
     };
+    if speech.is_some() && !no_interruption {
+        let _ = events.send(UiEvent::Warning("Gemini did not accept \"finish speaking when new speech starts\", so it may still stop its own voice mid-sentence.".to_owned()));
+    }
     let _ = events.send(UiEvent::EngineReady { backend: "Gemini (cloud)".to_owned() });
     let session_start = Instant::now();
     let mut handle: Option<String> = None;
@@ -399,6 +421,11 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
                         let _ = events.send(UiEvent::Partial(line.shown()));
                         finish(&mut line, &language, now, false, &events);
                     }
+                    if parsed.interrupted {
+                        if let Some(out) = &speech {
+                            out.interruptions.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
                     if parsed.turn_done {
                         finish(&mut line, &language, now, true, &events);
                     }
@@ -433,7 +460,7 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
             let _ = socket.close(None);
             let _ = events.send(UiEvent::Status("Gemini asked to reconnect; reconnecting".to_owned()));
             loop {
-                match connect(&key, &target, &voice, handle.as_deref(), resumption) {
+                match connect(&key, &target, &voice, no_interruption, handle.as_deref(), resumption) {
                     Ok(next) => { socket = next; reconnects = 0; break; }
                     Err(e) => {
                         reconnects += 1;
@@ -462,16 +489,19 @@ mod tests {
 
     #[test]
     fn setup_puts_transcription_beside_generation_config() {
-        let setup = setup_message("en", "", None, true);
+        let setup = setup_message("en", "", false, None, true);
         assert_eq!(setup["setup"]["model"], MODEL);
         assert_eq!(setup["setup"]["generationConfig"]["translationConfig"]["targetLanguageCode"], "en");
         assert!(setup["setup"]["outputAudioTranscription"].is_object());
         assert!(setup["setup"]["sessionResumption"].is_object());
-        assert!(setup_message("en", "", None, false)["setup"].get("sessionResumption").is_none());
-        assert_eq!(setup_message("en", "", Some("h1"), true)["setup"]["sessionResumption"]["handle"], "h1");
+        assert!(setup_message("en", "", false, None, false)["setup"].get("sessionResumption").is_none());
+        assert_eq!(setup_message("en", "", false, Some("h1"), true)["setup"]["sessionResumption"]["handle"], "h1");
         // [Claude] 1.0.17: no voice named: Gemini copies the speaker's; a preset sits beside translationConfig.
         assert!(setup["setup"]["generationConfig"].get("speechConfig").is_none());
-        let kore = setup_message("en", "Kore", None, true);
+        let kore = setup_message("en", "Kore", false, None, true);
+        // [Claude] 1.0.18: "don't stop for new speech" only when asked.
+        assert!(setup["setup"].get("realtimeInputConfig").is_none());
+        assert_eq!(setup_message("en", "", true, None, true)["setup"]["realtimeInputConfig"]["activityHandling"], "NO_INTERRUPTION");
         assert_eq!(kore["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore");
     }
 
@@ -496,6 +526,9 @@ mod tests {
         let a = parse(r#"{"serverContent":{"modelTurn":{"parts":[{"inlineData":{"mimeType":"audio/pcm;rate=24000","data":"AAD/fw=="}},{"text":"x"}]}}}"#);
         assert_eq!(a.audio, vec![("AAD/fw==".to_owned(), "audio/pcm;rate=24000".to_owned())]);
         assert!(parse(r#"{"serverContent":{"turnComplete":true}}"#).audio.is_empty());
+        let stopped = parse(r#"{"serverContent":{"interrupted":true}}"#);
+        assert!(stopped.interrupted && stopped.turn_done);
+        assert!(!parse(r#"{"serverContent":{"turnComplete":true}}"#).interrupted);
     }
 
     #[test]
@@ -542,7 +575,8 @@ mod tests {
         let worker_stop = stop.clone();
         // [Claude] 1.0.17: SALIN_TEST_VOICE (a preset name, or empty) asks for the voice; the speech that comes back is counted.
         let (voice_tx, voice_rx) = std::sync::mpsc::channel::<Vec<f32>>();
-        let speech = std::env::var("SALIN_TEST_VOICE").ok().map(|voice| VoiceOut { voice, audio: voice_tx });
+        let interruptions = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let speech = std::env::var("SALIN_TEST_VOICE").ok().map(|voice| VoiceOut { voice, audio: voice_tx, interruptions: interruptions.clone() });
         let worker = std::thread::spawn(move || run_gemini_worker(key, "en".to_owned(), audio_rx, events_tx, worker_stop, speech));
         let t0 = Instant::now();
         let feeder = std::thread::spawn(move || {
@@ -566,7 +600,7 @@ mod tests {
         feeder.join().unwrap();
         worker.join().unwrap().unwrap();
         let spoken: usize = voice_rx.try_iter().map(|b| b.len()).sum();
-        println!("speech received: {:.1} s", spoken as f32 / crate::speech::RATE as f32);
+        println!("speech received: {:.1} s, Gemini stopped its own speech {} times", spoken as f32 / crate::speech::RATE as f32, interruptions.load(Ordering::Relaxed));
         let _ = stop;
     }
 }

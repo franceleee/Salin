@@ -553,8 +553,9 @@ impl SalinApp {
                     match speech::spawn_player(self.speech.device.clone(), live.clone(), voice_rx, stop.clone(), self.events_tx.clone()) {
                         Ok(handle) => {
                             self.workers.push(handle);
+                            let interruptions = live.interruptions.clone();
                             self.speech_live = Some(live);
-                            voice_out = Some(gemini::VoiceOut { voice: self.speech.voice.clone(), audio: voice_tx });
+                            voice_out = Some(gemini::VoiceOut { voice: self.speech.voice.clone(), audio: voice_tx, interruptions });
                         }
                         Err(error) => self.warning = Some(format!("The translated voice could not start (the subtitles go on): {error}")),
                     }
@@ -1440,7 +1441,14 @@ impl SalinApp {
             self.output_devices = None;
         }
         controls::slider_percent(ui, &mut self.speech.volume, "Volume", "How loud the voice is. Changes at once.", 1.0);
-        let mut notes = vec!["Voice and Output are used from the next Start; the switch and Volume change at once. Speech already in English is not spoken again.".to_owned()];
+        // [Claude] 1.0.18: how often Gemini cut its own voice off this session.
+        if let Some(live) = &self.speech_live {
+            let stops = live.interruptions.load(Ordering::Relaxed);
+            if stops > 0 {
+                ui.label(RichText::new(format!("Gemini stopped its own voice {stops} time{} this session.", if stops == 1 { "" } else { "s" })).size(10.0).color(theme::muted()));
+            }
+        }
+        let mut notes = vec!["Every sentence is spoken to the end: during long nonstop talk the voice falls behind and catches up in the pauses. Voice and Output are used from the next Start; the switch and Volume change at once. Speech already in English is not spoken again.".to_owned()];
         notes.push("While the voice is on, Salin doesn't listen to its own sound (the voice, and the Media player too), so the voice is never translated again.".to_owned());
         ui.label(RichText::new(notes.join(" ")).size(10.0).color(theme::muted()));
     }

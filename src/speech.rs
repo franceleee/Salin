@@ -6,8 +6,11 @@
 //! sound out while the voice is on (audio.rs), so the voice is never heard
 //! and translated again. Whisper has no voice.
 //!
-//! Playback stays live: when more than MAX_BACKLOG of speech is waiting, the
-//! oldest part is dropped.
+//! [Claude] 1.0.18 (Franz: "getting cut off is infinitely more annoying than a
+//! delay"): every sentence is played to the end. The voice may fall behind
+//! during long nonstop talk and catches up in the pauses. Only past
+//! MAX_BACKLOG (10 minutes, about 60 MB) is the oldest part dropped, with a
+//! warning.
 
 use crate::events::UiEvent;
 use anyhow::{Context, Result, bail};
@@ -19,8 +22,9 @@ use std::time::Duration;
 
 /// Gemini's output rate.
 pub const RATE: usize = 24_000;
-/// Speech waiting longer than this is dropped (oldest first) to stay live.
-pub const MAX_BACKLOG: Duration = Duration::from_secs(4);
+/// A safety limit only: speech waiting longer than this is dropped (oldest
+/// first, with a warning). [Claude] 1.0.18: was 4 s, which cut sentences off.
+pub const MAX_BACKLOG: Duration = Duration::from_secs(10 * 60);
 
 /// Google's preset voices offered in Live > Voice. Gemini has many more; these
 /// are the Live API's long-standing ones. "" (the first choice) lets Gemini
@@ -63,6 +67,8 @@ impl Default for SpeechSettings {
 pub struct Live {
     /// The Voice switch.
     pub on: Arc<AtomicBool>,
+    /// [Claude] 1.0.18: how often Gemini stopped its own speech this session.
+    pub interruptions: Arc<AtomicU32>,
     /// Cleared when the capture could not leave Salin's sound out (audio.rs).
     pub allowed: Arc<AtomicBool>,
     volume: Arc<AtomicU32>,
@@ -70,7 +76,7 @@ pub struct Live {
 
 impl Live {
     pub fn new(on: bool, volume: f32) -> Self {
-        Self { on: Arc::new(AtomicBool::new(on)), allowed: Arc::new(AtomicBool::new(true)), volume: Arc::new(AtomicU32::new(volume.clamp(0.0, 1.0).to_bits())) }
+        Self { on: Arc::new(AtomicBool::new(on)), interruptions: Arc::new(AtomicU32::new(0)), allowed: Arc::new(AtomicBool::new(true)), volume: Arc::new(AtomicU32::new(volume.clamp(0.0, 1.0).to_bits())) }
     }
     pub fn set(&self, on: bool, volume: f32) {
         self.on.store(on, Ordering::Relaxed);
@@ -198,6 +204,7 @@ fn play(device: Option<String>, live: Live, audio: Receiver<Vec<f32>>, stop: Arc
     let max = (MAX_BACKLOG.as_secs_f64() * RATE as f64) as usize;
     client.start_stream().context("could not start the output")?;
     let mut audio_open = true;
+    let mut warned = false;
     while !stop.load(Ordering::Relaxed) && (audio_open || !queue.is_empty()) {
         loop {
             match audio.try_recv() {
@@ -209,7 +216,10 @@ fn play(device: Option<String>, live: Live, audio: Receiver<Vec<f32>>, stop: Arc
                 }
             }
         }
-        trim_backlog(&mut queue, max);
+        if trim_backlog(&mut queue, max) > 0 && !warned {
+            warned = true;
+            let _ = events.send(UiEvent::Warning(format!("The translated voice fell {} minutes behind, so the oldest speech was skipped.", MAX_BACKLOG.as_secs() / 60)));
+        }
         let free = client.get_available_space_in_frames().context("could not read the output's free space")? as usize;
         if free > 0 {
             let on = live.audible();
@@ -264,6 +274,16 @@ mod tests {
         assert_eq!(trim_backlog(&mut queue, 4), 6);
         assert_eq!(queue.iter().copied().collect::<Vec<_>>(), vec![6.0, 7.0, 8.0, 9.0]);
         assert_eq!(trim_backlog(&mut queue, 4), 0);
+    }
+
+    /// [Claude] 1.0.18: the voice waits instead of cutting sentences off.
+    #[test]
+    fn a_long_delay_is_kept_not_cut() {
+        assert!(MAX_BACKLOG >= Duration::from_secs(600));
+        let max = (MAX_BACKLOG.as_secs_f64() * RATE as f64) as usize;
+        let mut queue: VecDeque<f32> = std::iter::repeat_n(0.1, RATE * 120).collect();
+        assert_eq!(trim_backlog(&mut queue, max), 0, "two minutes behind: nothing is dropped");
+        assert_eq!(queue.len(), RATE * 120);
     }
 
     #[test]

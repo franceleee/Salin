@@ -1,3 +1,19 @@
+# Salin 1.0.18 — the voice finishes every sentence
+
+## What changed in 1.0.18 (Franz, 2026-12-07)
+
+Request: the voice "tends to simply cut it off instead of completing the sentence"; "I'd rather it be delayed than be cut off", "use more cache if needed".
+
+- **Branch**: 1.0.18, made from 1.0.17 (it contained all of main).
+- **`speech.rs`**: `MAX_BACKLOG` 4 s → 10 minutes (about 60 MB at most). The 4 s catch-up dropped the oldest audio mid-sentence whenever the English took longer to say than the original: the likely cause of the cut-offs. Now only a safety limit; reaching it shows a warning once per session.
+- **`gemini.rs`**: with the voice on, the setup asks `realtimeInputConfig.activityHandling = NO_INTERRUPTION` (Gemini should not stop its own speech when new speech starts). Connect tries with/without it and with/without session resumption; if the model refuses NO_INTERRUPTION, Salin connects without it and shows a warning. With the voice off the setup is unchanged. `Parsed.interrupted` is counted into `Live.interruptions`; Live > Voice shows "Gemini stopped its own voice N times this session" when it happens (to tell whether Gemini also cuts itself off).
+- **Docs**: GUIDE.md Voice, README 1.0.18, the Voice note. **Version**: Cargo.toml 1.0.18.
+
+Validation (laptop, 2026-12-07):
+- `cargo test --release`: 113 passed, 0 failed, 14 ignored. New: `a_long_delay_is_kept_not_cut` (two minutes behind: nothing dropped), realtimeInputConfig only when asked, `interrupted` read.
+- `Build-Salin.ps1` (full release, CPU, 1.0.18): built; warnings only in older code.
+- **Not tested**: a real Gemini session (no Salin Gemini key on the laptop): whether gemini-4-live-translate accepts NO_INTERRUPTION, and whether the cut-offs are gone. Check on the desktop: a warning about "finish speaking" means it was refused; the stop count under Voice says whether Gemini still cuts itself off.
+
 # Salin 1.0.17 — Voice: Gemini reads the translation aloud
 
 ## What changed in 1.0.17 (Franz, 2026-12-07)
