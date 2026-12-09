@@ -16,3 +16,4 @@ settings.damaged.json
 /voiceid/
 # A libmpv-2.dll placed for the VoiceID player.
 /mpv/
+/songs
