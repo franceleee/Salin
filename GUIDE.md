@@ -20,12 +20,15 @@ The top bar shows whether Salin is listening (**LIVE**), how loud the sound is, 
 Salin opens in Simple mode until you press **Open the full app**. It is one page with only what live subtitles need, and every part of it explains itself when you point at it:
 
 - **Engine**: Automatic, Whisper (on this PC) or Gemini (Google's cloud), the same choice as the full app's Engine (see **Engine**). Without an NVIDIA graphics card Whisper is slow (about 20 seconds a line on a laptop processor), so **Set up Gemini…** is here too. With Gemini, **Start** works without the Whisper model.
-- **Install model**: shown near the top until the speech model is installed, when Whisper is the engine (with Gemini it moves down and says it is only needed for Whisper). **Install model…** asks whether to install Whisper automatically, then which folder to keep it in (the suggested folder is filled in; type another or press **Browse…**). Salin checks that it can save files there and that the drive has room, then downloads the model. Once it is installed, this part says so and shows the folder.
-- **Voice**: **Speak the translation**, Gemini reading the English aloud (see **Voice** under Engine). The voice, output and volume are picked in the full app.
+- **Install model**: shown near the top only while Whisper is the engine and its speech model isn't installed yet (it is gone once installed, and with Gemini). **Install model…** asks whether to install Whisper automatically, then which folder to keep it in (the suggested folder is filled in; type another or press **Browse…**). Salin checks that it can save files there and that the drive has room, then downloads the model.
+- **Voice**: only with the Gemini engine. **Speak the translation**, Gemini reading the English aloud (see **Voice** under Engine). The voice, output and volume are picked in the full app, and shown only while the switch is on.
 - **Start**: starts and stops the live subtitles.
 - **Captions**: every English line, newest at the bottom. With room (the Wide layout, a window at least 900 px wide) they sit on the left and the settings on the right. While the floating overlay is on, the subtitles show there instead.
 - **Subtitle overlay**: **Show subtitles over other windows**, **Show only the line being spoken**, **Lock it in place**, **Hide its buttons until I point at it**, **Keep the box the same size**, and **Text size**.
-- **Translate**: Automatic, Always English, or a language you pick, plus the language Salin hears.
+- **Translate**: with Whisper: Automatic, Always English, or a language you pick (a change applies at once, no Stop and Start), the language Salin hears and how long ago it checked, and **Song lyrics** (Off, On, Auto). With Gemini only the language heard is shown, because Gemini works the language out itself.
+- Under **Start**, a line says what Salin is doing: listening, hearing speech, writing the line, or why nothing shows (for example "Sound is playing, but no speech is heard. For a song, set Song lyrics to On.").
+
+**Only what applies is shown.** Settings that don't apply to the way Salin is set up are hidden, not greyed out: Whisper's model, language mode, Song lyrics and Speaker names with the Gemini engine; the Voice with Whisper; the voice, output and volume while Speak the translation is off; the overlay's settings while the overlay is off; a colour when its box, outline or shadow is off; **Set up Gemini** once a key is saved (Simple mode shows nothing then; the full app keeps **Change key…** and **Remove key**) and while Whisper is picked.
 - **Full app**: **Open the full app** switches to the full app (Live, Media and Guide), and Salin opens in it from then on. **Live > App > Simple mode > Back to Simple mode** brings Simple mode back.
 
 Race (developer mode) is only in the full app; in Simple mode a saved Race runs Automatic.
@@ -74,10 +77,11 @@ Salin has an icon in the system tray, by the clock (it may be under the **^** ar
 
 **Live > Translation > Translate** sets what language Salin listens for.
 
-- **Automatic**: Salin works out the language from the speech and re-checks it every 30 seconds. English speech is written down as it is; other languages are translated to English.
-- **Always English**: everything is translated to English, even when the language is detected wrongly.
-- **Manual language**: you pick the spoken language. Use this when Automatic keeps guessing wrong, for example with short clips, music or mixed languages.
-- **Detected language** shows what Salin thinks is being spoken.
+- **Automatic**: Salin works out the language from the speech. With an NVIDIA card it checks every finished line; without one, every 5 seconds (each check costs an extra pass). It was every 30 seconds before 1.0.19, so one wrong guess (singing over music is often taken for English) left lines untranslated for half a minute. English speech is written down as it is; other languages are translated to English.
+- **Always English**: everything is translated to English, even when the language is detected wrongly. It re-checks the language the same way.
+- **Manual language**: you pick the spoken language. Use this when Automatic keeps guessing wrong, for example with short clips, music or mixed languages. A change applies at once while Salin runs.
+- **Detected language** shows what Salin thinks is being spoken and how long ago it checked, and below it what Salin is doing now (listening, hearing speech, writing the line, no speech heard, a song). With Gemini it shows the language Gemini hears.
+- **Songs in another language**: set **Song lyrics** to **On** (Live > Translation > Music, or in Simple mode under Translate) and pick the language with Manual language, or leave Automatic: with Song lyrics on, every sung line is checked for its language. Song lyrics is Whisper's; voice isolation (Media > Speakers) and Whisper Large-v3 make the lyrics better.
 - **Speaker names** (VoiceID) can be turned on here, together with the collection of people to use. See **VoiceID**.
 
 ## Engine
@@ -106,7 +110,7 @@ Under Engine, **Change key…** pastes a new key and **Remove key** deletes the 
 
 ### Voice
 
-**Live > Translation > Voice** (and **Voice** in Simple mode): with the **Gemini** engine, Salin can read the English translation aloud in one of Google's voices, about a second behind the speaker. Gemini makes the speech together with the subtitles, so it costs no extra step. Whisper writes subtitles only; with Whisper the switch says the voice needs Gemini.
+**Live > Translation > Voice** (and **Voice** in Simple mode; shown only with the **Gemini** engine): Salin can read the English translation aloud in one of Google's voices, about a second behind the speaker. Gemini makes the speech together with the subtitles, so it costs no extra step. Whisper writes subtitles only, so with Whisper the Voice is not shown.
 
 - **Speak the translation**: on or off. It changes at once while Salin runs (when it was on at Start).
 - **Voice**: **Like the speaker** (Gemini copies each speaker's own voice; it can drift after long pauses or when people talk over each other) or a named Google voice (Kore, Aoede, Leda, Zephyr, Puck, Charon, Fenrir, Orus), the same for everyone. Used from the next Start.
@@ -390,7 +394,8 @@ Salin remembers the window's size (and whether it was maximized), the tab and Me
 ## Troubleshooting
 
 - **No subtitles appear**: check that Salin says **LIVE** and the sound meter moves while something plays. Salin listens to the default Windows playback device; sound sent to another device is not heard.
-- **Wrong language**: switch to **Manual language** and pick the language.
+- **Wrong language**: switch to **Manual language** and pick the language; it applies at once.
+- **A song shows nothing or "English"**: set **Song lyrics** to **On** (it is Off by default, and then singing is treated as speech or ignored). The line under Start says what Salin hears. Use the Whisper engine; Gemini has no song lyrics.
 - **Subtitles lag behind**: look at the speed in the top bar. Above 1.0× the PC is too slow for live translation (see **Speed**). With a Large model, try Whisper Medium.
 - **Lines appear for music or silence, or words are made up**: make sure the speech detector is installed (no warning about it in the window). Large-v2 makes things up less often than Medium.
 - **The overlay is gone**: turn on **Show subtitles over other windows** under **Live > Subtitle overlay**. If its bar is hidden, point at the overlay: the controls show while the mouse is over it. If it is off-screen (a monitor was unplugged), it comes back to the bottom centre on the next start.

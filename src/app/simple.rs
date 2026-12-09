@@ -143,9 +143,12 @@ impl SalinApp {
     /// this column too (one-column page).
     fn simple_settings(&mut self, ui: &mut egui::Ui, captions: bool) {
         self.simple_engine(ui);
-        self.simple_voice(ui);
-        let install_first = !self.model_ready && self.active_engine() == EngineChoice::Whisper;
-        if install_first {
+        if self.active_engine() == EngineChoice::Gemini {
+            self.simple_voice(ui);
+        }
+        // [Claude] 1.0.19 (Franz): only what applies: the model until it is
+        // installed (Whisper), the voice with Gemini.
+        if self.uses_whisper() && (!self.model_ready || self.downloading) {
             self.simple_install(ui);
         }
         self.simple_start(ui);
@@ -155,9 +158,6 @@ impl SalinApp {
         }
         self.simple_overlay(ui);
         self.simple_translate(ui);
-        if !install_first {
-            self.simple_install(ui);
-        }
         self.simple_full_app(ui);
         ui.add_space(12.0);
     }
@@ -191,21 +191,25 @@ impl SalinApp {
         } else {
             "Install the speech model first (above), then press Start."
         };
-        note(ui, hint, "What to do next.");
+        note(ui, self.activity_text().unwrap_or(hint), "What Salin is doing, or what to do next.");
     }
 
     /// [Claude] 1.0.15 (Franz): Automatic, Whisper or Gemini, and Set up Gemini.
     fn simple_engine(&mut self, ui: &mut egui::Ui) {
         simple_title(ui, "Engine", "What turns the sound into English subtitles. Whisper runs on this PC; Gemini runs in Google's cloud and is much faster on PCs without an NVIDIA graphics card.");
         self.engine_picker(ui, "salin_simple_engine", false);
-        self.gemini_key_row(ui);
+        if self.offers_gemini_key() {
+            self.gemini_key_row(ui, false);
+        }
     }
 
     /// [Claude] 1.0.17 (Franz): one switch; the voice, output and volume are in the full app.
     fn simple_voice(&mut self, ui: &mut egui::Ui) {
         simple_title(ui, "Voice", "Gemini can read the English translation aloud in a Google voice, about a second behind the speaker.");
         self.voice_switch(ui);
-        note(ui, "Pick the voice, the output and the volume in the full app (Live > Voice).", "Where the other voice settings are.");
+        if self.speech.enabled {
+            note(ui, "Pick the voice, the output and the volume in the full app (Live > Voice).", "Where the other voice settings are.");
+        }
     }
 
     fn simple_install(&mut self, ui: &mut egui::Ui) {
@@ -221,15 +225,8 @@ impl SalinApp {
                     self.cancel_download();
                 }
             });
-        } else if self.model_ready {
-            ui.label(RichText::new(format!("✔ {} is installed.", self.whisper_model.name()))).on_hover_text(format!("The speech model is ready. It is in:\n{}", self.model_dir.display()));
-            note(ui, format!("Folder: {}", self.model_dir.display()), "Every speech model Salin uses is kept in this folder.");
         } else {
-            let text = if self.active_engine() == EngineChoice::Whisper {
-                format!("Salin needs its speech model, {} ({}), before it can start. It is downloaded once.", model.name, model.size_label.trim_start_matches("about "))
-            } else {
-                format!("Only needed for Whisper: {} ({}), downloaded once. Gemini doesn't need it.", model.name, model.size_label.trim_start_matches("about "))
-            };
+            let text = format!("Salin needs its speech model, {} ({}), before it can start. It is downloaded once.", model.name, model.size_label.trim_start_matches("about "));
             ui.add(egui::Label::new(text).wrap()).on_hover_text("Whisper runs on this PC, so nothing you play is uploaded.");
             if ui.add(accent_button("Install model…")).on_hover_text("Asks whether to install Whisper and which folder to put it in, then downloads and checks it.").clicked() {
                 self.model_setup = Some(ModelSetup::new(&self.model_dir));
@@ -244,7 +241,7 @@ impl SalinApp {
         ui.checkbox(&mut s.enabled, "Show subtitles over other windows")
             .on_hover_text("On: the subtitles float over everything. Off: they show in the Captions panel in this window.");
         ui.checkbox(&mut s.live_only, "Show only the line being spoken").on_hover_text("Only the sentence being spoken shows, here and in the overlay. When it ends it stays until the next one starts (or for Keep for). Every line is still kept for Copy, TXT and SRT.");
-        ui.add_enabled_ui(s.enabled, |ui| {
+        if s.enabled {
             ui.checkbox(&mut s.locked, "Lock it in place (clicks pass through)")
                 .on_hover_text("Locked, the overlay can't be moved and clicks go to the window under it. Point at the overlay and click its lock to unlock it.");
             ui.checkbox(&mut s.hide_controls, "Hide its buttons until I point at it")
@@ -256,11 +253,16 @@ impl SalinApp {
                 ui.add(egui::Slider::new(&mut s.text_size, 12.0..=96.0).step_by(1.0).suffix(" pt")).on_hover_text("How big the subtitle letters are. The overlay grows to fit.");
             });
             note(ui, "Unlocked: drag its top bar to move it, drag an edge or a corner to resize it, double-click the bar to put it back at the bottom of the screen.", "How to move and size the overlay.");
-        });
+        }
     }
 
     fn simple_translate(&mut self, ui: &mut egui::Ui) {
         simple_title(ui, "Translate", "Which language Salin listens for. The subtitles are always in English.");
+        // [Claude] 1.0.19: Gemini works the language out itself.
+        if !self.uses_whisper() {
+            note(ui, format!("Heard: {}", self.heard_text()), "The language Gemini hears.");
+            return;
+        }
         let modes = vec![
             (TranslationMode::AutoNonEnglish, "Automatic".to_owned()),
             (TranslationMode::AlwaysEnglish, "Always English".to_owned()),
@@ -271,13 +273,16 @@ impl SalinApp {
             let languages: Vec<(String, String)> = self.languages.iter().map(|(code, name)| (code.clone(), format!("{name} ({code})"))).collect();
             controls::dropdown_row(ui, "salin_simple_language", "Spoken", "The language being spoken in what you play.", &mut self.manual_language, &languages);
         }
-        let detected = if self.detected_code.is_empty() { self.detected_language.clone() } else { format!("{} ({})", title_case(&self.detected_language), self.detected_code) };
-        note(ui, format!("Heard: {detected}"), "The language Salin thinks is being spoken.");
+        note(ui, format!("Heard: {}", self.heard_text()), "The language Salin thinks is being spoken, and when it last checked.");
+        self.music_row(ui, "salin_simple_music");
+        if self.music_switch != MusicSwitch::Off && !self.voice_page.finder.isolation_ready() {
+            note(ui, "For better lyrics, install voice isolation in the full app (Media > Speakers).", "It takes the singing out of the music first.");
+        }
     }
 
     fn simple_full_app(&mut self, ui: &mut egui::Ui) {
         simple_title(ui, "Full app", "Every setting Salin has.");
-        note(ui, "Everything else: bigger Whisper models, speaker names (VoiceID), song lyrics, the video player, saving the captions as text or subtitles, every overlay option and the guide.", "What the full app adds.");
+        note(ui, "Everything else: bigger Whisper models, speaker names (VoiceID), the video player, saving the captions as text or subtitles, every overlay option and the guide.", "What the full app adds.");
         if ui.button("Open the full app").on_hover_text("Switches to the full app. Salin opens in the full app from now on; Live > App > Back to Simple mode brings this page back.").clicked() {
             self.full_app = true;
             self.tab = MainTab::Live;

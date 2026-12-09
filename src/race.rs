@@ -444,7 +444,7 @@ mod tests {
         }); }
         let w_stop = stop.clone();
         let worker = std::thread::spawn(move || {
-            let r = run_translation_worker(EngineModel { path: model.into(), name: "test model", vad_path }, TranslationMode::AutoNonEnglish, "en".into(), w_audio_rx, w_events_tx.clone(), w_stop, None, MusicSetup::off());
+            let r = run_translation_worker(EngineModel { path: model.into(), name: "test model", vad_path }, Arc::new(Mutex::new((TranslationMode::AutoNonEnglish, "en".into()))), w_audio_rx, w_events_tx.clone(), w_stop, None, MusicSetup::off());
             if let Err(e) = &r { let _ = w_events_tx.send(UiEvent::Error(format!("{e:#}"))); }
             let _ = w_events_tx.send(UiEvent::SessionStopped);
         });
