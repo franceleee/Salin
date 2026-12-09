@@ -1,3 +1,246 @@
+# Salin 1.0.19 — songs in other languages, status line, only what applies
+
+## What changed in 1.0.19 (Franz, 2026-12-08)
+
+Request: the language shown for a song only said English, refreshed every 30 s, "nothing seems to happen"; make language manual or detect it much sooner; the goal is auto-translating songs from one language to English. Also: hide settings that don't apply to the current set up (the voice when Whisper is chosen, Set up Gemini once Google is set up, etc.).
+
+- **Branch**: 1.0.19, made from 1.0.18 (it contained all of main).
+- **Language** (`engine.rs`): `LANGUAGE_REFRESH` 30 s -> 0 (every finished line) in a CUDA build, 5 s on the processor (a check is an extra Whisper pass). Always English now re-checks too: it passed its first guess back as the language, so it never changed. The live line only needs a language to exist (it was blocked whenever a re-check was due). The language mode and language are one shared `LanguageChoice` that the window updates, so a change applies while running (`run_translation_worker` takes it instead of `mode` + `manual_language`).
+- **Status** (`events::Activity`, `UiEvent::Activity`): Quiet, Listening, NoSpeech (sound with no speech for 6 s), Speech, Writing, NoWords, Song. Shown under Start (Simple) and under Detected language, with how long ago the language was checked. The NoSpeech text points at Song lyrics when it is Off (the default, and not in Simple mode before now).
+- **Simple mode**: Song lyrics under Translate; the language mode/spoken language/Song lyrics only with Whisper.
+- **Hidden, not greyed** (`app.rs`, `simple.rs`, `gemini_setup.rs`): `uses_whisper`/`uses_gemini`/`offers_gemini_key`. Gemini: no model list or download, language mode, Song lyrics, Speaker names. Whisper: no Voice. Voice details only while Speak the translation is on. Gemini key row only for Gemini or Automatic on a PC without NVIDIA; in Simple mode gone once a key exists; full app keeps Change/Remove key (the env-variable case says Change key…). Simple Install model only until installed. Overlay: only the first section while off (plus Lines > Keep for when only the spoken line is shown), colours only with their box/outline/shadow on, Lines/Line gap/Show the line being spoken not with Show only the line being spoken. Also fixed the stale line "Simple mode always uses Whisper".
+- **Docs**: GUIDE.md, README 1.0.19. **Version**: Cargo.toml 1.0.19.
+
+Validation (laptop, 2026-12-08, CPU build):
+- `Build-Salin.ps1` (full release): built; the same 7 warnings as before (older code). Needed LIBCLANG_PATH=E:\dev\toolchains\tmp\libclang\libclang-18.1.1.data\platlib\clang\native (this shell had none).
+- `cargo test --release`: 115 passed, 0 failed, 14 ignored. New: activity text rules, the language is not kept 30 s, the engines' settings and the overlay states draw headless, a language picked while running reaches the engine.
+- Real engine (Whisper Medium, CPU) on the English test song: the status events came as expected (Listening, Speech, Writing, Quiet); the language was checked on each line, every ~5 s. `music_mode_live_twice` writes the first play the same as on 1.0.18; its last check ("the second play shows saved lines") fails the same way on 1.0.18 on this CPU (lines too slow for its time limit), so that is not new.
+- Failures on the way: a compile error (an unbalanced brace), and one music test run that was slowed by a second copy I had started by mistake.
+- **Not tested**: a real non-English song (no non-English audio or voice on this PC), the window on screen (headless only), the NVIDIA build, Gemini. Check on the desktop: a Japanese/Spanish song with Song lyrics On, Automatic and then Manual.
+
+# Salin 1.0.18 — the voice finishes every sentence
+
+## What changed in 1.0.18 (Franz, 2026-12-07)
+
+Request: the voice "tends to simply cut it off instead of completing the sentence"; "I'd rather it be delayed than be cut off", "use more cache if needed".
+
+- **Branch**: 1.0.18, made from 1.0.17 (it contained all of main).
+- **`speech.rs`**: `MAX_BACKLOG` 4 s → 10 minutes (about 60 MB at most). The 4 s catch-up dropped the oldest audio mid-sentence whenever the English took longer to say than the original: the likely cause of the cut-offs. Now only a safety limit; reaching it shows a warning once per session.
+- **`gemini.rs`**: with the voice on, the setup asks `realtimeInputConfig.activityHandling = NO_INTERRUPTION` (Gemini should not stop its own speech when new speech starts). Connect tries with/without it and with/without session resumption; if the model refuses NO_INTERRUPTION, Salin connects without it and shows a warning. With the voice off the setup is unchanged. `Parsed.interrupted` is counted into `Live.interruptions`; Live > Voice shows "Gemini stopped its own voice N times this session" when it happens (to tell whether Gemini also cuts itself off).
+- **Docs**: GUIDE.md Voice, README 1.0.18, the Voice note. **Version**: Cargo.toml 1.0.18.
+
+Validation (laptop, 2026-12-07):
+- `cargo test --release`: 113 passed, 0 failed, 14 ignored. New: `a_long_delay_is_kept_not_cut` (two minutes behind: nothing dropped), realtimeInputConfig only when asked, `interrupted` read.
+- `Build-Salin.ps1` (full release, CPU, 1.0.18): built; warnings only in older code.
+- **Not tested**: a real Gemini session (no Salin Gemini key on the laptop): whether gemini-4-live-translate accepts NO_INTERRUPTION, and whether the cut-offs are gone. Check on the desktop: a warning about "finish speaking" means it was refused; the stop count under Voice says whether Gemini still cuts itself off.
+
+# Salin 1.0.17 — Voice: Gemini reads the translation aloud
+
+## What changed in 1.0.17 (Franz, 2026-12-07)
+
+Request: a panel for live translation with a real-time voice using Google's voices. Agreed in chat: Gemini only (no voice for Whisper, "keep it simple"), and Gemini's voice must not be heard and translated again. Lowering the original sound while the voice speaks was left out.
+
+- **Branch**: 1.0.17, made from 1.0.16 (it contained all of main).
+- **`src/speech.rs`** (new): `SpeechSettings` (saved as `speech` in settings.json: `enabled`, `voice`, `device`, `volume`; off when missing), `VOICES` (Like the speaker = no speechConfig, so Gemini's instant voice replication; Kore, Aoede, Leda, Zephyr, Puck, Charon, Fenrir, Orus), `Live` (switch, volume and `allowed` shared with the player), `decode_pcm16`, `rate_of`/`to_rate` (24 kHz expected), `trim_backlog` (MAX_BACKLOG 4 s, oldest dropped), `speak_language` (no voice for speech already in English: echoTargetLanguage makes Gemini repeat it), `output_devices`, `spawn_player` (WASAPI shared render, 24 kHz mono float with autoconvert, on the picked output or the default; a missing output falls back to the default with a warning; a failure is a warning, the subtitles go on).
+- **`gemini.rs`**: `run_gemini_worker` takes `Option<VoiceOut>` (voice name + sender); `setup_message` adds `generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName` for a named voice; `parse` reads `serverContent.modelTurn.parts[].inlineData` audio. Race and tests pass None (no voice).
+- **`audio.rs`**: `run_system_loopback(…, leave_out_salin)`: while the voice is on, capture uses Windows process loopback with Salin's own process tree excluded (`AudioClient::new_application_loopback_client(pid, false)`). If Windows refuses (older than Windows 10 2004), `allowed` is cleared (voice muted for the session), a warning says why, and the whole PC is captured as before. With the voice off nothing changes. Side effect while the voice is on: Salin's own Media player is not heard by the capture either (stated in the Guide).
+- **UI**: Live > Translation > **Voice** (`voice_section`: Speak the translation, Voice, Output + Refresh outputs, Volume, notes), and **Voice** in Simple mode (the switch only, `voice_switch`). The switch and Volume apply at once (`update` pushes them to `Live`); Voice and Output from the next Start. Notes for Whisper ("needs the Gemini engine") and for switching on mid-session ("starts at the next Start").
+- **Docs**: GUIDE.md (Simple mode list, new "Voice" under Engine, Privacy line), README 1.0.17. **Version**: Cargo.toml 1.0.17 (sync_version.ps1).
+- **Not confirmed**: one user report (Google AI forum, on the older 3.5 preview model) says a named voice was accepted but ignored. Google's current docs for gemini-4-live-translate say it works. Not tried here.
+
+Validation (laptop, 2026-12-07):
+- `cargo test --release`: 112 passed, 0 failed, 14 ignored. New: speech (PCM reading, mimeType rate, backlog trimming, no voice for English, switch/volume/allowed, old settings have the voice off), gemini (speechConfig only with a named voice, audio parts read), settings round trip with speech. The Voice section and the Simple mode switch draw in the existing headless page tests.
+- `audio::tests::salins_own_sound_is_left_out` (ignored, real PC): Salin plays a 1 kHz tone through the voice player. Loudest 100 ms with the whole PC captured 0.005644, with Salin left out 0.000000: passed. The laptop's volume is at 4 % (Windows captures after the volume), so the first run's 0.01 threshold failed as inconclusive; the tone was made louder inside Salin and the threshold lowered.
+- `Build-Salin.ps1` (full release, CPU, 1.0.17): built. 7 compiler warnings, all in older code (theme.rs, events.rs, app.rs start button).
+- Two earlier runs failed: a compile error (`saved` used after move) and the inconclusive threshold above.
+- **Not tested**: a real Gemini session with the voice (no Salin Gemini key on the laptop): whether audio arrives at 24 kHz as documented, whether a named voice is honoured, how it sounds. Run on the desktop: `SALIN_TEST_VOICE=Kore SALIN_TEST_WAV=clip.wav cargo test --release gemini_on_a_real_clip -- --ignored --nocapture` (prints the seconds of speech received; the clip must not be English). The app on screen, the CUDA build.
+
+# Salin 1.0.16 — dropdowns sit with their names
+
+## What changed in 1.0.16 (Franz, 2026-12-06)
+
+Request: dropdowns look neat, consistent and symmetrical and sit with their names; no "name: huge gap: dropdown", no dropdown stretched across the row, no long name pushing the dropdown far right. The old "dropdown at the right edge" rule is replaced.
+
+- **Branch**: 1.0.16, made from 1.0.15 (it contained all of main).
+- **`controls::dropdown_row`** (`src/controls.rs`, new `dropdown_beside_name` and `dropdown_column_pad`): every dropdown of a section starts at the same x, one gap after the longest name there (a name takes at most 40 % of the row; a longer one is cut with "…" and its full name is in the tooltip); the dropdown is as wide as its longest choice (min 70, the number box width; it is cut with "…" if room is short); only when it would end within one number box of the right edge does it stretch to that edge, otherwise it keeps its own width. The column is measured one frame late. Sliders, number boxes and reset buttons are unchanged. Used by every dropdown row (Live, Settings, Simple mode, Media > Speakers, VoiceID).
+- Checked and left alone: the right_to_left layouts in `app.rs` hold only text labels and buttons, no dropdowns. The VoiceID "Add the marked part to" picker (`voiceid_page.rs`) is a lone selector already next to its name at a fixed width.
+- **Version**: Cargo.toml 1.0.16 (sync_version.ps1).
+
+Validation (laptop, 2026-12-06): `cargo test --release`: 102 passed, 0 failed, 13 ignored. Not tested: the dropdowns on screen (headless only, nothing opened on screen).
+
+# Salin 1.0.15 — new icon, Gemini in Simple mode, Log in or Create a Google account
+
+## What changed in 1.0.15 (Franz, 2026-12-06)
+
+Requests: the Google step of Set up Gemini says "log in to an existing account or create one", then leads to the API key URL; Franz's new icon (his "Gemini_Generated_Image_xdep…jpg", green, yellow and orange sound bars) on the desktop, and the tray icon too (in colour while translating, grey when off); Gemini in Simple mode, for PCs without an NVIDIA card; the cloud notice said once, calmly ("one warning is enough"), not repeated.
+
+- **Branch**: 1.0.15, made from 1.0.14 (it contained all of main).
+- **Icon** (`icons/salin.png` 256 px, `icons/salin.ico` 16–256 px): cut from Franz's JPG (the checkerboard was painted in; it and the faint grey line were removed by colour: alpha from how coloured a pixel is). `build.rs` puts the .ico into salin.exe with the `winresource` build dependency (as Lalim). `src/icon.rs`: `window_icon` (main.rs `with_icon`; a failure is shown as a warning in the window) and `pixels(size, lit)` for the tray: shrunk with premultiplied alpha, the strongest pixel made solid (at 16 px a bar is thinner than a pixel; Franz picked "make them solid"), grey when off. The round gold badge (`tray::icon_pixels`' drawing) is gone; a failure falls back to Windows' program icon and is reported through the tray's problem line. New dependency: `image` (png only).
+- **Set up Gemini** (`gemini_setup.rs`, `gemini_key.rs`): step 1 "Your Google account": what Gemini is, one plain sentence that it runs in Google's cloud and the sound is sent to Google (no longer amber), then "Do you have a Google account?" with **Log in to my Google account** (`LOGIN_PAGE`: accounts.google.com/ServiceLogin?continue=aistudio.google.com/apikey) and **Create a Google account** (`ACCOUNT_PAGE`: accounts.google.com/signup?continue=…apikey). Either opens the browser and moves to step 2, which has **Open the key page again**.
+- **One notice**: the amber "Cloud: while it runs…" line under Engine and the "Cloud engine in use / Local processing" line under App > Tray are removed.
+- **Simple mode** (`simple.rs`): an **Engine** part first (`engine_picker`, shared with the full app: Automatic, Whisper, Gemini, the Automatic note) and `gemini_key_row`. `active_engine` no longer forces Whisper in Simple mode; Race runs Automatic there. Install model comes first only when Whisper is the engine and its model is missing; with Gemini it says it is only needed for Whisper. The Full app note no longer lists Gemini.
+- **Version**: Cargo.toml 1.0.15 (sync_version.ps1).
+
+Validation (laptop, 2026-12-06):
+- `cargo test --release`: 102 passed, 0 failed, 13 ignored. New: icon::window_icon_is_salins_and_loads, icon::tray_icon_is_grey_when_off_and_coloured_when_on (16–64 px: corners clear, a solid bar, coloured when on, all grey when off); tray::icon_changes_with_live; Simple mode drawn headless with each engine (Automatic, Whisper, Gemini, Race) in both layouts, overlay on and off, at 1280×800 and 760×480; Simple mode runs the engine picked, Gemini starts without the Whisper model, no race in Simple mode. Three earlier test runs failed (a missing `use`; the 16 px tray icon was at most 69% solid) before Franz picked solid bars.
+- `Build-Salin.ps1` (full release, CPU, 1.0.15): built; the icon read back from target/release/salin.exe is the new one. 7 compiler warnings, all in older code (theme.rs, events.rs, app.rs start button).
+- **Not tested**: the app on screen (headless only), the tray icon on a real taskbar, the Google links in a browser (log in / sign up going on to the key page), the installer build, the CUDA build, the desktop.
+
+# Salin 1.0.14 — one colour for every line, only the line being spoken
+
+## What changed in 1.0.14 (Franz, 2026-12-05)
+
+Requests: "it should just be the same color to avoid confusion" (the live line and the finished lines) and "add the live line only as well".
+
+- **Branch**: 1.0.14, made from 1.0.13 (it contained all of main).
+- **One colour** (`overlay.rs`): `live_color` removed from OverlaySettings (an old file with it still loads; the value is ignored); the live line is drawn in `text_color`. The **Live line** colour row is gone from Live > Subtitle overlay > Text. In the Captions panel (`app.rs` `transcript_tab`) the live line is normal text, no longer grey italic.
+- **Show only the line being spoken** (`overlay.live_only`, off when missing): `visible_lines` returns only the line being spoken; with none, the last finished line while it is within Keep for. It shows even with Show the line being spoken off (that checkbox is greyed while it is on). Captions panel: `live_only_caption` (the line being spoken, else the last finished line for Keep for, larger text; `last_final_at` is set when a line arrives). `entries` still holds every line, so Copy, TXT and SRT are complete. Checkbox in Live > Subtitle overlay > Overlay (outside the overlay-on group, since it also applies to the captions) and in Simple mode.
+
+Validation (laptop, 2026-12-05):
+- `cargo test --release`: 100 passed, 0 failed, 13 ignored. New: live_only (finished lines hidden while a line is spoken, shown with the live line switched off, the finished line kept then dropped after its time); an old file with live_color loads; Simple mode drawn with live_only on, with and without a line.
+- `overlay_preview` at 900×260: the live line is the same white as the finished line.
+- `Build-Salin.ps1` (full release, CPU, version 1.0.14): built.
+- **Not tested**: on screen (headless only), the CUDA build, the desktop.
+
+# Salin 1.0.13 — Simple mode, guided model install, guided Gemini setup
+
+## What changed in 1.0.13 (Franz, 2026-12-05)
+
+Requests:
+- Setup: launch the exe, it asks where to install (default shown), it installs.
+- First launch shows a simple mode: Start, the caption panel, limited overlay settings and simple settings, enough to get live transcription going quickly, with hover tooltips on every element. An "Install model" section asks whether to install Whisper automatically and which folder (default shown).
+- A "full app" section: clicking it shows the full app from then on; otherwise Simple mode is always shown.
+- Whisper is the default (Simple mode); Gemini is set up in the full app, as simply as possible: a step-by-step popup, "A Google account is needed", the link to where the key is made, and an empty box that pastes the copied key when clicked.
+- A "constant box size" option for the overlay.
+- Agreed in chat: Install model gets the chosen Whisper model (Medium by default); the folder picked holds all of Salin's models; the full app has a "Back to Simple mode" switch; only Salin's installer changes (`setup_core.rs`, shared with Bakal and Lalim, is untouched).
+
+- **Branch**: 1.0.13, made from 1.0.12 (it contained all of main).
+- **Setup** (`installer/src/main.rs`): the Speech model step, its model list and SHA-256 check are gone (sha2 dropped from installer/Cargo.toml). Steps: program files, Visual C++ runtime, shortcuts. Space needed: about 400 MB.
+- **Settings** (`settings.rs`): `full_app` (false when missing, so a 1.0.12 file opens Simple mode once) and `model_folder` (None: `<Salin>\models`). `overlay.fixed_size` (false when missing).
+- **Simple mode** (`src/app/simple.rs`): `show_simple` replaces the tabs and the bottom bar while `full_app` is false. Wide (≥ 900 px, overlay off): captions panel left, parts right; otherwise one column. Parts: Install model (first while the model is missing, last once installed), Start, Captions, Subtitle overlay, Translate, Full app. `active_engine` is Whisper while in Simple mode.
+  - Install model popup: Ask (Yes, install it / Not now), then Folder (box, Browse…, Use it for the suggested folder, Back, Install, Cancel). `prepare_model_folder`: whole path, folder made, a test file written and removed, free space ≥ the download + 200 MB. Then `set_model_dir` (Whisper, VAD, voiceprint, speaker finding, isolation all follow) and `begin_download`.
+  - Popups (`simple::popup`) dim and block the window behind them.
+- **Gemini key** (`src/gemini_key.rs`): Windows Credential Manager generic credential "Salin/Gemini API key" (CredReadW/CredWriteW/CredDeleteW, CRED_PERSIST_LOCAL_MACHINE), read once and cached. `gemini::api_key()` = saved key, else `GEMINI_API_KEY`. `check`: GET generativelanguage.googleapis.com/v1beta/models with the key in the x-goog-api-key header (not the URL); 200 works, 429 works but over its limit, API_KEY_INVALID → "not valid". The key is scrubbed from every message and shown masked (first 4 and last 4).
+- **Set up Gemini** (`src/app/gemini_setup.rs`): four steps (What Gemini is, Get your key, Paste your key, Check the key). Opens when Gemini is picked without a key, from **Set up Gemini…** under Engine, or on Start with Gemini and no key. A click on the empty box reads the clipboard (arboard). **Done** picks Gemini when the setup was opened by picking it. If saving fails, the key is used for this session only and the popup says so.
+- **Overlay** (`overlay.rs`): `fixed_size`: the window is always the user's rectangle (no `grown_rect`); with a background (per line or one box) one box fills the whole window, text or not. Checkbox in Live > Subtitle overlay and in Simple mode.
+- **Tooltips**: every Simple mode part, the top bar, and `controls::dropdown_row`'s dropdown itself (it was only on the label).
+- **Version**: Cargo.toml 1.0.13 (sync_version.ps1).
+
+Validation (laptop, 2026-12-05):
+- `cargo test --release`: 99 passed, 0 failed, 13 ignored. New: Simple mode with the overlay on and off in both layouts, both Install model steps and every Set up Gemini step drawn headless at 1280×800 and 760×480 (nothing wider than the window); Simple mode runs Whisper; settings keep `full_app`, `model_folder` and `fixed_size`; older files open Simple mode with the default folder; the model folder check (no path, no drive, made, test file removed, not enough room); key shape and masking.
+- `Build-Salin.ps1` (full release, CPU): built. `installer` `cargo build --release`: built (2 dead-code warnings in the shared setup_core.rs, as before).
+- Unattended install (`salin_setup.exe --folder target\setup-test --no-shortcuts`): program files written, VC++ runtime already there, no model downloaded, `result: installed`.
+- `overlay_preview` with SALIN_PREVIEW_FIXED at 900×90 and 900×260: the box fills the overlay; at 90 px only the newest line shows.
+- **Not tested**: the app on screen (headless only), a real model download into a picked folder, Credential Manager save/read on a real key and the Google key check (no Gemini key on the laptop), the browser links opening, the CUDA build, the desktop.
+
+# Salin 1.0.12 — Wide layout, an easier floating overlay
+
+## What changed in 1.0.12 (Franz, 2026-12-05)
+
+Requests:
+- "Bring the panels back": on **Live** the captions on the left and the current panel on the right; on **Media** the player on the left and the rest on the right. Guide stays as it is. The 1.0.11 setup becomes the **narrow** mode and this the **wide** mode.
+- "The caption panel should disappear when the user chooses floating mode."
+- "Make the floating caption easier to use", with a mode where all its controls are invisible unless hovered.
+- "The divider can be movable but have a reset button similar to Bakal's."
+
+- **Branch**: 1.0.12, made from 1.0.11 (main had nothing 1.0.11 lacked).
+- **Layout** (`src/tabs.rs`): `PageLayout` (Wide, the default, or Narrow), `is_wide` (Wide and the page at least 900 px wide) and `split`.
+  - `split` draws a 12 px divider that can be dragged. Neither panel goes under 300 px.
+  - **↺** at the divider's top is `controls::slider_reset_button`, Bakal's reset button, greyed while at the default. It and a double-click put the default back.
+  - Settings saves `layout`, `live_split` (default 0.45) and `media_split` (default 0.6). Older files get Wide and the defaults.
+- **Live** (`app.rs`):
+  - In Wide, while the overlay is off, `captions_panel` (the transcript, full height) is on the left and `live_settings` on the right.
+  - With the overlay on, or in Narrow, the 1.0.11 one-column page is shown.
+  - New section **App > Window > Layout**.
+- **Media** (`voiceid_page.rs` `media_tab`, new `split` argument):
+  - Wide: the video (column width, at most 60 % of the height) and the player area, scrolling, on the left; the view switch and its part, scrolling, on the right.
+  - Narrow: unchanged.
+- **Floating overlay** (`src/overlay.rs`):
+  - The bar is 30 px. Its buttons, left to right: A−, A+, lock, × (`buttons`). Hit-testing is in `zone`: buttons first, then the edges (6 px) and corners (18 px) that resize, then the bar that moves.
+  - Double-click on the bar (`WM_NCLBUTTONDBLCLK`): `reset_place` puts the overlay at the bottom centre of its monitor, keeping its size.
+  - New setting `hide_controls` (on when missing). The controls fade in or out (0.25 per 50 ms tick) while the mouse is over the window. The lines then no longer keep clear of the bar, so the overlay doesn't change height on hover.
+  - Locked: hovering shows only the lock, which is the one spot that is not click-through.
+  - Unlocked with hide off: as before, 0.6 idle and 0.85 on a handle.
+- GUIDE.md: The window (Wide and Narrow), Overlay (buttons, hover mode, unlocking), Transcript, Settings and Troubleshooting. README has 1.0.12 notes.
+
+## Verification (laptop, 2026-12-05, CPU build, no CUDA)
+
+- `Build-Salin.ps1 -Quick` and the full `Build-Salin.ps1` build 1.0.12 (LIBCLANG_PATH set as in earlier notes).
+- `cargo test --release`: 95 passed, 0 failed, 13 ignored.
+  - New tests: `wide_layout_and_divider_limits`, `divider_drags_and_resets` (drag by 120 px, then a double-click puts it back) and `overlay_zones` (buttons, edges, corners, bar, locked, 200 %).
+  - Extended tests: `every_page_draws_headless` (now in Wide and Narrow, overlay on and off), `page_tabs_draw_headless` (Media in Wide where it fits) and the old-settings tests.
+- `overlay_preview` with `SALIN_PREVIEW_CONTROLS`: the bar, buttons, frame and grip when unlocked, and only the lock when locked.
+- The app on screen, from the test folder (`target\uitest`, own settings), at 1280 × 800:
+  - Live in Wide with the overlay off: captions left, settings right.
+  - Live with the overlay on: one column.
+  - Media in Wide: player left, Speakers right.
+- **Not tested by hand** (it needs the mouse on Franz's screen): hovering over the real overlay window, the fade, clicking its buttons, resizing by its edges, the double-click reset, and dragging the divider with the mouse (the drag and the double-click are covered by the headless test).
+
+# Salin 1.0.11 — one page at a time, Gemini built in, quick rebuilds
+
+## What changed in 1.0.11 (Franz, 2026-12-05)
+
+Requests:
+- "Redo the app so it's just one panel … the tab stays … narrow it down to 2 or 3."
+- "Three tabs but only one panel presentation at all times."
+- "Make the gemini branch the main branch, hide the Whisper vs race under developer mode, and write the results of the test into the feature."
+- "Incorporate the speed-up of the rebuild": his pick of options 2, 3 and 4 from the desktop thread.
+
+- **Branch**: 1.0.11, made from gemini-test (which holds all of 1.0.10 plus Gemini). `main` still has only the initial commit and was not touched; the numbered branches are the release line.
+- **One page per tab** (new `src/tabs.rs`; `src/dock.rs` removed): Live, Media, Guide (Ctrl+1/2/3).
+  - Live (`app.rs` `live_page`) has the transcript box (or a note while the overlay is on), then flow sections grouped as Translation, Subtitle overlay and App.
+  - Media (`voiceid_page.rs` `media_tab`) has the video at most 45 % high, then one scroll: player area, a `MediaView` switch (People, Speakers, Map, Matching, Songs) and that part.
+  - Settings saves `tab`, `media_view` and `developer_mode`. The old `dock` key is ignored, and unreadable values fall back to their defaults.
+  - UI text and GUIDE.md now name places as "Media > Speakers" and "Live > Engine". The "→" arrow shows as a box in Salin's font, so the Guide's arrows became ">".
+- **Engine**: new `EngineChoice::Auto` (default for new settings), settled at Start by `events::automatic(cuda build, whisper ready, key set)`. Race is offered only in developer mode; a saved Race outside it runs as Automatic.
+- **Race verdict** (`race::phrase_lead` / `race::verdict`): every three-word phrase both engines showed (live or finished) and which showed it first. The median and count are shown, with a verdict from 20 shared phrases on, and **Use Whisper / Use Gemini**. The First words and Caught up columns were dropped from the window (they stay in the CSV), because they did not compare like with like.
+- **Quick build**: `[profile.quick]` (inherits release; lto off, 16 codegen units, incremental).
+  - `Build-Salin.ps1 -Quick` builds it with `rust-lld`. If the link step fails it builds again with Microsoft's linker. It then copies the exe to `target\release\salin.exe` with a `salin.exe.quick` marker.
+  - `auto_build.ps1` (build.bat and watch.bat) uses `-Quick`. Its waits went from 2 s and 3 s to 0.5 s and 0.8 s.
+  - `installer/build.rs` refuses a quick exe unless `SALIN_EXE` is set.
+  - The first quick build compiles everything once (laptop: 3 min 11 s; on the desktop it also compiles Whisper with CUDA once, about 7 min).
+- **Not changed here**: the wait times in the desktop's git hook (`.git\hooks`, local to the desktop, not in the repo).
+
+## Verification (laptop, 2026-12-05, CPU build, no CUDA)
+
+- Build-Salin.ps1 (full): builds. `cargo test --release`: 92 passed, 0 failed, 13 ignored.
+  - New tests: tabs, a 1.0.10 settings file, `automatic`, phrase verdict, and every page and Media part drawn headless.
+  - Removed: the 5 dock tests.
+- Timings, one-line change to `src/app.rs`:
+  - Full release build: 1 min 46 s.
+  - Quick build with rust-lld: 15.7 s, and 14.4 s for the revert.
+  - Touch only: 3.8 s.
+- The app on screen, from a test folder (`target\uitest`, own settings): the Live and Media pages from the full build, and Live from the quick (rust-lld) build, all drawn correctly.
+- **Not tested**:
+  - A CUDA quick build with rust-lld (the desktop's first auto build will show it; it falls back to Microsoft's linker if lld fails).
+  - Gemini or Race in the new layout with real audio.
+  - Dragging a lane piece onto a card on the new Media page by hand.
+
+# Salin gemini-test — Gemini Live Translate trial (throwaway branch, not for merging)
+
+## What this branch adds (Franz, 2026-12-05: see whether Gemini is faster than Whisper)
+
+- **Settings → Engine → Engine**: Whisper (on this PC, as before), **Gemini Live Translate (cloud)**, or **Race: both side by side**. Saved as `Settings.engine` (Whisper when missing). While a cloud choice is picked, the panel says in amber that the PC's audio is sent to Google.
+- **API key**: read only from the `GEMINI_API_KEY` environment variable (user or system); never saved, logged or shown. Errors have the key replaced with ***.
+- **Gemini engine** (`src/gemini.rs`): WebSocket to `gemini-4-live-translate` (v1beta BidiGenerateContent), 100 ms blocks of 16 kHz 16-bit PCM, target English. The translated speech is ignored; its text (outputTranscription) is the live line, and a line is finished on turnComplete/generationComplete/interrupted, after 1.2 s with no new words, or at a sentence end once it is over 90 characters. Session resumption is asked for (retried without it if the setup is refused); goAway or a closed connection reconnects with the handle (3 tries). No VoiceID names on Gemini lines.
+- **Race** (`src/race.rs`): the captured audio is copied to both engines; capture starts only when both are ready. Lines show as `[Whisper] …` / `[Gemini] …`; only Gemini's live line is shown. Silero VAD marks stretches of speech; per engine the Translate tab shows **First words** (speech starts → first text of a new line) and **Caught up** (speech ends → last text for it, before the next speech), median and 90 %, plus **Save race CSV…** (every event with its time).
+- New dependencies: tungstenite 0.30 (rustls, webpki roots), base64 0.22.
+- Verification (laptop, 2026-12-05, CPU build): Build-Salin.ps1 builds; `cargo test --release`: 93 passed, 0 failed, 12 ignored (new: setup message shape, PCM encoding, server message reading, line building, key scrubbing, race delays). **Not tested: a real Gemini connection** (no API key on the laptop), the app on screen. The message format comes from Google's docs; whether transcript pieces are new words or the whole line so far was not documented, so both are handled. Real-clip test: `GEMINI_API_KEY=… SALIN_TEST_WAV=clip.wav cargo test --release gemini_on_a_real_clip -- --ignored --nocapture`.
+- Fair race: on the laptop Whisper runs on the CPU at 3–4× real time, so its times there are not meaningful; race on the NVIDIA desktop.
+- **Fix (2026-12-05, after the first desktop test showed no Gemini text):** Gemini sends its JSON in **binary** WebSocket frames; they were ignored after the setup, so no text ever came. Now read as text. `echoTargetLanguage` is on, so English speech is shown too (as Whisper does) instead of Gemini staying silent.
+- **First real Gemini run (laptop, key set):** an 11 s English TTS clip came back as two lines, each piece about 1 s behind the speech; the last words arrived 1.3 s after the clip ended. Pieces are new words only (not the whole line). No turnComplete was sent during continuous speech, so lines end at a sentence end (long lines) or after 1.2 s with no new words.
+- **Race wiring checked** (new ignored test `race_plumbing_with_real_whisper`: real Whisper Medium on the CPU and the real speech detector, a stand-in for Gemini): all 4 Whisper lines came through with their [Whisper] marks. Franz saw no Whisper lines in Race on the desktop; not reproduced here.
+- **Race in the real app (laptop, 2026-12-05):** salin.exe from a test folder (target\racetest, own settings) with debug switches: Race, real Gemini, Whisper Medium on the CPU, a 11 s speech WAV fed in place of the PC's sound. Gemini's first text 4.5 s after start, its lines done 0.5 s after the speech; all 4 Whisper lines came (CPU, 20–28 s). The desktop's blank Race was most likely the build before the binary-frame fix. Gemini lines now end after 2 s without new words (1.2 s cut them mid-sentence, as pieces come about once a second).
+- **Debug switches** (environment variables, this branch only): SALIN_DEBUG_AUTOSTART=1 starts on the first frame; SALIN_DEBUG_WAV=<16 kHz mono WAV> is used instead of the PC's sound; SALIN_DEBUG_EVENTS=<file> writes every event the window gets (with the lines' text) to that file.
+
+# Salin 1.0.10 — Salin Setup
+
+## What changed in 1.0.10
+
+- **Salin Setup** (new `installer/`, Franz: one-click installers for a regular user; the only choice is the folder; nothing specific to his drives). `salin_setup.exe` packs salin.exe and libmpv-2.dll, downloads ggml-medium.bin and silero_vad.onnx into `<folder>\models` from the same pinned URLs and SHA-256 as src/model.rs, installs the Visual C++ runtime when missing (Windows asks permission once; the setup exe has its own C runtime built in, installer/.cargo/config.toml), makes shortcuts and remembers the folder (HKCU\Software\Salin). Salin keeps settings, models and VoiceID beside salin.exe, so the folder holds everything; Setup never touches settings.json or voiceid. Unattended: `salin_setup.exe --folder <folder> [--report file] [--no-shortcuts]`. installer/src/setup_core.rs is the same file as in Bakal's and Lalim's installers. Install-Salin.ps1 / Uninstall-Salin.ps1 (the build-from-source path) are kept unchanged.
+- **The packed salin.exe is the laptop's CPU-only build** (no CUDA Toolkit on the laptop): live translation lags on any PC. A CUDA build packed on a PC with the CUDA Toolkit fixes that (build Salin with Build-Salin.ps1 there, then the installer).
+- Verification (laptop, 2026-12-05, CPU build): Build-Salin.ps1 builds 1.0.10; the installer builds. Unattended test install into a scratch folder: program files, speech model and speech detector downloaded and SHA-256 checked (Visual C++ runtime already there, shortcuts off for the test). The installed salin.exe was started on a separate hidden desktop and was still running after 15 s (it wrote its settings.json beside itself). Not tested: the GUI's Install button by hand, shortcuts, an NVIDIA PC. cargo test not run (Salin's app code unchanged).
+
 # Salin 1.0.9 — tray icon
 
 ## What changed in 1.0.9

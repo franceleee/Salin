@@ -1,3 +1,10 @@
+# [Claude] 1.0.11 (Franz): -Quick is the auto builder's fast build (the
+# "quick" profile in Cargo.toml: no LTO, all CPU cores, reuses the last
+# build's work, and Rust's own faster linker, rust-lld). Its salin.exe is
+# copied to target\release so the shortcuts run it, with a marker beside it
+# (salin.exe.quick) so Salin Setup is never packed from a quick build.
+# Without -Quick it is the full, slower release build, for salin_setup.exe.
+param([switch]$Quick)
 $ErrorActionPreference = 'Stop'
 $ProjectRoot = $PSScriptRoot
 $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
@@ -64,7 +71,31 @@ function Find-LibClang([string]$VisualStudioRoot) {
 
     return $null
 }
+# [Claude] 1.0.11: the Cargo profile and the folder it builds into.
+if ($Quick) {
+    $ProfileArgs = '--profile quick'
+    $ProfileDir = 'quick'
+} else {
+    $ProfileArgs = '--release'
+    $ProfileDir = 'release'
+}
+$QuickMarker = Join-Path $ProjectRoot 'target\release\salin.exe.quick'
+$script:UseFastLinker = [bool]$Quick
+
 function Invoke-CargoBuild([string]$CargoArguments, [string]$VcVars, [string]$LogFile, [string]$Generator = '') {
+    $exit = Invoke-CargoBuildOnce $CargoArguments $VcVars $LogFile $Generator
+    if ($exit -ne 0 -and $script:UseFastLinker -and (Select-String -LiteralPath $LogFile -Pattern 'rust-lld|lld-link|linking with' -Quiet)) {
+        # [Claude] 1.0.11: if rust-lld can't link Salin on this PC, build
+        # again with Microsoft's linker and keep using it for this build.
+        Write-Warning "The quick build failed with the fast linker (rust-lld). Trying again with Microsoft's linker (log: $LogFile)."
+        Copy-Item $LogFile ($LogFile -replace '\.log$', '-lld.log') -Force
+        $script:UseFastLinker = $false
+        $exit = Invoke-CargoBuildOnce $CargoArguments $VcVars $LogFile $Generator
+    }
+    return $exit
+}
+
+function Invoke-CargoBuildOnce([string]$CargoArguments, [string]$VcVars, [string]$LogFile, [string]$Generator = '') {
     Write-Host ''
     Write-Host "Building Salin: cargo $CargoArguments" -ForegroundColor Cyan
 
@@ -87,6 +118,13 @@ function Invoke-CargoBuild([string]$CargoArguments, [string]$VcVars, [string]$Lo
             Write-Host 'Using Windows-compatible CUDA host flags (replacing the upstream GCC-only -fPIC flag).' -ForegroundColor Yellow
         }
 
+        if ($script:UseFastLinker) {
+            $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = 'rust-lld'
+            Write-Host 'Linker: rust-lld (quick build)' -ForegroundColor Green
+        } else {
+            Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER -ErrorAction SilentlyContinue
+        }
+
         # stderr is merged inside cmd.exe so PowerShell does not treat
         # compiler messages as errors; the full output is also kept in a log.
         $command = 'cargo ' + $CargoArguments + ' 2>&1'
@@ -98,6 +136,7 @@ function Invoke-CargoBuild([string]$CargoArguments, [string]$VcVars, [string]$Lo
         return $LASTEXITCODE
     } finally {
         Remove-Item Env:CMAKE_GENERATOR -ErrorAction SilentlyContinue
+        Remove-Item Env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER -ErrorAction SilentlyContinue
         if ($hadCudaFlags) {
             $env:CMAKE_CUDA_FLAGS = $previousCudaFlags
         } else {
@@ -226,7 +265,7 @@ $flagsValue = "$env:CMAKE_C_FLAGS_RELEASE|$env:CMAKE_CXX_FLAGS_RELEASE"
 if (-not (Test-Path $flagsMarker) -or (Get-Content $flagsMarker -Raw).Trim() -ne $flagsValue) {
     # Cargo does not notice these variables changing, so rebuild whisper once.
     Write-Host 'Rebuilding the Whisper library with optimisation enabled (one time).' -ForegroundColor Yellow
-    & $env:ComSpec /d /c 'cargo clean --release -p whisper-rs-sys 2>&1' | Out-Host
+    & $env:ComSpec /d /c "cargo clean $ProfileArgs -p whisper-rs-sys 2>&1" | Out-Host
     New-Item -ItemType Directory -Path (Split-Path $flagsMarker) -Force | Out-Null
     Set-Content -Path $flagsMarker -Value $flagsValue
 }
@@ -238,7 +277,7 @@ $builtWithCuda = $false
 $buildExit = 1
 function Clear-WhisperBuild {
     # CMake refuses to reuse a build folder made by a different generator.
-    & $env:ComSpec /d /c 'cargo clean --release -p whisper-rs-sys 2>&1' | Out-Host
+    & $env:ComSpec /d /c "cargo clean $ProfileArgs -p whisper-rs-sys 2>&1" | Out-Host
 }
 
 $ninjaDir = $null
@@ -255,7 +294,7 @@ if (-not $ninjaDir) {
 # next build goes straight to it and reuses the Whisper library it already
 # compiled (about 7 minutes). Before, every build tried Visual Studio first,
 # failed, and cleaned Whisper twice, so every build compiled it from scratch.
-$generatorMarker = Join-Path $ProjectRoot 'target\salin-cuda-generator.txt'
+$generatorMarker = Join-Path $ProjectRoot $(if ($Quick) { 'target\salin-cuda-generator-quick.txt' } else { 'target\salin-cuda-generator.txt' })
 $knownGenerator = ''
 if (Test-Path -LiteralPath $generatorMarker) { $knownGenerator = (Get-Content -LiteralPath $generatorMarker -Raw).Trim() }
 function Save-CudaGenerator([string]$name) {
@@ -271,7 +310,7 @@ if ($cudaAvailable) {
         # only what changed is compiled.
         Write-Host 'Using Ninja for CUDA (it worked on this PC last time).' -ForegroundColor Green
         $env:PATH = $ninjaDir + ';' + $env:PATH
-        $buildExit = Invoke-CargoBuild 'build --release --features cuda' $vcVars $cudaLog 'Ninja'
+        $buildExit = Invoke-CargoBuild "build $ProfileArgs --features cuda" $vcVars $cudaLog 'Ninja'
         if ($buildExit -ne 0) {
             Write-Warning "The CUDA build with Ninja failed (log: $cudaLog). Starting over with the Visual Studio generator."
             Remove-Item -LiteralPath $generatorMarker -Force -ErrorAction SilentlyContinue
@@ -284,7 +323,7 @@ if ($cudaAvailable) {
             Clear-WhisperBuild
         }
         $triedVisualStudio = $true
-        $buildExit = Invoke-CargoBuild 'build --release --features cuda' $vcVars $cudaLog
+        $buildExit = Invoke-CargoBuild "build $ProfileArgs --features cuda" $vcVars $cudaLog
         if ($buildExit -eq 0) { Save-CudaGenerator 'Visual Studio' }
     }
     if ($buildExit -ne 0 -and $triedVisualStudio -and $ninjaDir) {
@@ -295,7 +334,7 @@ if ($cudaAvailable) {
         Copy-Item $cudaLog (Join-Path $ProjectRoot 'build-cuda-vs.log') -Force
         if ($env:PATH -notlike "$ninjaDir;*") { $env:PATH = $ninjaDir + ';' + $env:PATH }
         Clear-WhisperBuild
-        $buildExit = Invoke-CargoBuild 'build --release --features cuda' $vcVars $cudaLog 'Ninja'
+        $buildExit = Invoke-CargoBuild "build $ProfileArgs --features cuda" $vcVars $cudaLog 'Ninja'
         if ($buildExit -eq 0) {
             # Keep the Ninja-built Whisper for the next build.
             Save-CudaGenerator 'Ninja'
@@ -316,7 +355,7 @@ if ($cudaAvailable) {
 }
 
 if (-not $cudaAvailable -or $buildExit -ne 0) {
-    $buildExit = Invoke-CargoBuild 'build --release' $vcVars $cpuLog
+    $buildExit = Invoke-CargoBuild "build $ProfileArgs" $vcVars $cpuLog
 }
 
 if ($buildExit -ne 0) {
@@ -324,12 +363,20 @@ if ($buildExit -ne 0) {
 }
 
 $exe = Join-Path $ProjectRoot 'target\release\salin.exe'
-if (-not (Test-Path $exe)) {
-    throw "Cargo reported success, but the executable was not found at $exe"
+$built = Join-Path $ProjectRoot "target\$ProfileDir\salin.exe"
+if (-not (Test-Path $built)) {
+    throw "Cargo reported success, but the executable was not found at $built"
+}
+if ($Quick) {
+    # The shortcuts and the auto builder use target\release\salin.exe.
+    Copy-Item -LiteralPath $built -Destination $exe -Force
+    Set-Content -LiteralPath $QuickMarker -Value "Quick build $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'). Run Build-Salin.ps1 without -Quick before building Salin Setup."
+} elseif (Test-Path -LiteralPath $QuickMarker) {
+    Remove-Item -LiteralPath $QuickMarker -Force
 }
 Write-Host ''
 $salinVersion = ([regex]'(?m)^version\s*=\s*"([^"]+)"').Match((Get-Content (Join-Path $ProjectRoot 'Cargo.toml') -Raw)).Groups[1].Value
-Write-Host "Salin $salinVersion built successfully: $exe" -ForegroundColor Green
+Write-Host "Salin $salinVersion built successfully ($(if ($Quick) { 'quick build' } else { 'full release build' })): $exe" -ForegroundColor Green
 if ($builtWithCuda) {
     Write-Host 'Backend: NVIDIA CUDA' -ForegroundColor Green
 } else {

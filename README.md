@@ -1,8 +1,71 @@
-# Salin 1.0.9
+# Salin 1.0.19
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.19: songs in other languages, and only the settings that apply
+
+- **Language checked far more often**: Automatic re-checks the language on every finished line with an NVIDIA card, every 5 s without (it was every 30 s, so a wrong "English" guess stopped translation for half a minute). Always English re-checks too (it kept its first guess all session).
+- **Salin says what it is doing**: under Start and under Detected language: listening, hearing speech, writing the line, "Sound is playing, but no speech is heard. For a song, set Song lyrics to On", a song. The language line says how long ago it was checked.
+- **Song lyrics switch in Simple mode** (under Translate). A new language mode or language applies at once while Salin runs.
+- **Only what applies is shown**: Whisper's model, language mode, song lyrics and speaker names are hidden with Gemini; the Voice is hidden with Whisper and its details while it is off; Set up Gemini is hidden once a key is saved or Whisper is picked; Install model goes once installed; the overlay's settings are hidden while the overlay is off, and a colour while its box, outline or shadow is off.
+
+## 1.0.18: the voice finishes every sentence
+
+- The voice no longer skips ahead when it falls behind (1.0.17 dropped speech after 4 s, which cut sentences off). It finishes every sentence and catches up in the pauses; only 10 minutes behind would it skip, with a message.
+- Salin asks Gemini to finish speaking when new speech starts. If Gemini refuses that setting, Salin connects without it and says so; **Voice** shows how often Gemini still stopped its own voice.
+
+## 1.0.17: Voice, Gemini reads the translation aloud
+
+- **Live > Translation > Voice** (and a switch in Simple mode): with the Gemini engine, **Speak the translation** plays Gemini's spoken English in a Google voice, about a second behind the speaker. Pick **Like the speaker** (Gemini copies each voice) or a named voice, the output (speakers, headphones) and the volume. Whisper stays subtitles only.
+- **No echo**: while the voice is on, Salin listens to every program except itself, so its own voice is never translated again (Windows 10 version 2004 or newer; otherwise the voice is muted for that session, with a note).
+- Speech already in English is not spoken again. (1.0.17 also skipped ahead when the voice fell 4 s behind; 1.0.18 removed that.)
+
+## 1.0.15: new icon, Gemini in Simple mode, easier Google sign-in
+
+- **New icon**: green, yellow and orange sound bars, on salin.exe (desktop and Start menu shortcuts, taskbar pins), the window and the taskbar. The tray icon is the same picture, in colour while live translation is on and grey while it is off.
+- **Simple mode has Engine**: Automatic, Whisper or Gemini, with **Set up Gemini…**. PCs without an NVIDIA card can use Gemini (about 1 s a line) without opening the full app; with Gemini, Start works without the Whisper model.
+- **Set up Gemini** asks "Do you have a Google account?": **Log in to my Google account** or **Create a Google account**. Either way Google then goes on to the page where the key is made.
+- That first step is the one place that says Gemini runs in Google's cloud; the standing amber line under Engine is gone.
+
+## 1.0.14: one colour for every line, only the line being spoken
+
+- The line being spoken has the same colour as the finished lines, in the overlay and in the Captions panel (the separate **Live line** colour is gone).
+- **Show only the line being spoken** (Subtitle overlay, in Simple mode and the full app): only the sentence being spoken shows, in the overlay and the Captions panel; a finished line stays until the next one starts. Copy, TXT and SRT still save every line.
+
+## 1.0.13: Simple mode, guided model install, guided Gemini setup
+
+- **Salin Setup** asks only where to install Salin (a suggested folder is filled in) and no longer downloads the speech model, so it finishes quickly.
+- **Simple mode** is the page Salin opens on: **Start**, the captions, the overlay's main switches (on/off, lock, hide its buttons, **Keep the box the same size**, text size), Translate, **Install model** and **Full app**. Every part explains itself when pointed at. Simple mode always uses Whisper.
+- **Install model** asks whether to install Whisper automatically, then which folder to keep it in (`models` in Salin's folder is suggested; any folder can be picked). All of Salin's models then use that folder.
+- **Open the full app** switches to the full app for good; **Live > App > Back to Simple mode** goes back.
+- **Set up Gemini** (full app): a step-by-step popup. A Google account is needed (with a link to make one), **Open Google AI Studio** opens the key page, clicking an empty box pastes the copied key, and Salin checks the key with Google. The key is saved in Windows Credential Manager, not in `settings.json`; **Change key** and **Remove key** are under Engine.
+- **Keep the box the same size** (overlay, full app and Simple mode): the overlay never grows; with a background, the box fills the whole overlay all the time.
+
+## 1.0.12: Wide layout, an easier floating overlay
+
+- **Wide layout** (the default): **Live** shows the captions in a panel on the left and the settings on the right. While the floating overlay is on, the captions panel goes away and the settings fill the page. **Media** shows the player on the left and People, Speakers, Map, Matching and Songs on the right. Drag the line between the panels to resize them; **↺** at its top (or a double-click) puts it back. **Guide** stays one panel.
+- **Narrow layout**: the 1.0.11 one-column pages. Pick it under **Live > App > Window**. Wide also shows one column in a window narrower than 900 px.
+- **Floating overlay**:
+  - The bar has **A− / A+** (text size), a **lock** and **×** (hide).
+  - Any edge or corner resizes it, and a double-click on the bar puts it back at the bottom centre.
+  - **Hide the controls until I hover** (on by default) keeps the bar, buttons and frame invisible until the mouse is over the overlay.
+  - Locked, pointing at it shows only a lock button, which unlocks it.
+
+## 1.0.11: one page at a time, Gemini built in, quick rebuilds
+
+- **Three tabs, one page each**: **Live**, **Media** and **Guide** (Ctrl+1/2/3). The page in front fills the window; there are no panels, dividers or tabs to move. The ten old tabs are merged:
+  - **Live** has the transcript, Translate, Detected language, Engine, Music, Speaker names, the subtitle overlay's settings, and the app settings (models, tray, developer mode).
+  - **Media** has the VoiceID player and lanes, with **People**, **Speakers**, **Map**, **Matching** and **Songs** under it on the same page. Pieces can still be dragged from a lane onto a card.
+- **Gemini Live Translate** (from the gemini-test branch) is now a regular engine, next to Whisper. It needs a `GEMINI_API_KEY` and sends the PC's sound to Google while it runs.
+- **Automatic engine** (the default for new installs) uses the race results: **Whisper** with an NVIDIA card (in the race it showed the same words 1.4–1.9 s sooner) and **Gemini** without one (about 1 s, against about 20 s a line for Whisper on a laptop processor).
+- **Developer mode** (Live → App → Developer) holds the Whisper vs Gemini race. The race now gives an answer: which engine showed the same three-word phrases sooner, by how much, plus **Use Whisper / Use Gemini**.
+- **Quick rebuilds**: `build.bat` and `watch.bat` build with a lighter `quick` profile (no LTO, all cores, incremental, Rust's rust-lld linker). On the laptop a one-line change rebuilt in about 16 s instead of 1 min 46 s. `Build-Salin.ps1` without `-Quick` is still the full release build, and Salin Setup refuses to pack a quick build.
+
+## 1.0.10: Salin Setup
+
+- **One-click install** on any Windows 10/11 PC: `salin_setup.exe` (from this repository's newest GitHub release) asks only for the install folder, then puts Salin, the VoiceID player's library and the Whisper Medium speech model there, installs Microsoft's Visual C++ runtime if the PC lacks it, and makes desktop and Start menu shortcuts. Running it again updates Salin and keeps your settings, VoiceID cards and models.
 
 ## 1.0.9: tray icon
 
@@ -71,6 +134,13 @@ A standalone Windows desktop app that listens to PC playback audio (YouTube, vid
 - Main window based on Bakal 1.2.16: a compact tab row, dockable/resizable side panel that moves left or right, and a central transcript area. It follows Bakal’s square corners, dark panel colors, compact spacing, raised buttons, sunken controls and low-profile scrollbars.
 
 ## Install on Windows 10/11
+
+1. Download `salin_setup.exe` from this repository's newest release on GitHub and run it.
+2. Check the install folder (or pick another with **Browse…**) and press **Install**. Setup downloads the speech model (about 1.5 GB) and makes **Salin** shortcuts on the desktop and in the Start menu.
+
+Source: [installer/](installer/README.md).
+
+## Build and install from source
 
 1. Open the Salin source/repository folder in PowerShell.
 2. Run:

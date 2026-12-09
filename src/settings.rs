@@ -1,4 +1,4 @@
-use crate::events::{MusicSwitch, TranslationMode};
+use crate::events::{EngineChoice, MusicSwitch, TranslationMode};
 use crate::overlay::OverlaySettings;
 use crate::voiceid::MatchSettings;
 use anyhow::{Context, Result};
@@ -30,16 +30,49 @@ pub struct Settings {
     /// itself; it opens the way it was left.
     pub window_size: Option<[f32; 2]>,
     pub window_maximized: bool,
-    /// [Claude] 1.0.3: the two halves: which tabs are where, and the divider.
-    /// [Claude] 1.0.4: the half and two quarters; an older or unreadable
-    /// layout loads as the nearest layout, never failing the whole file.
-    #[serde(deserialize_with = "crate::dock::lenient")]
-    pub dock: crate::dock::DockState,
+    /// [Claude] 1.0.11: the tab in front (Live, Media or Guide) and the part
+    /// shown under the Media player. A 1.0.3–1.0.10 "dock" layout in the file
+    /// is ignored (and dropped on the next save); a value that can't be read
+    /// gives the default instead of failing the whole file.
+    #[serde(deserialize_with = "lenient")]
+    pub tab: crate::tabs::MainTab,
+    #[serde(deserialize_with = "lenient")]
+    pub media_view: crate::voiceid_page::MediaView,
     /// [Claude] 1.0.6: Music mode (Off when missing, as before).
     pub music: MusicSwitch,
     /// [Claude] 1.0.9: minimizing takes Salin off the taskbar into the
     /// tray (on when missing).
     pub minimize_to_tray: bool,
+    /// [Claude] gemini-test: Whisper (when missing), Gemini or both.
+    /// [Claude] 1.0.11: Automatic is the default for new settings; Race only
+    /// in developer mode.
+    #[serde(deserialize_with = "lenient")]
+    pub engine: EngineChoice,
+    /// [Claude] 1.0.11 (Franz): shows the Whisper vs Gemini race (off when missing).
+    pub developer_mode: bool,
+    /// [Claude] 1.0.12 (Franz): Wide (panels side by side, the default) or
+    /// Narrow (one column), and where the Live and Media dividers are (the
+    /// left panel's share of the width).
+    #[serde(deserialize_with = "lenient")]
+    pub layout: crate::tabs::PageLayout,
+    pub live_split: f32,
+    pub media_split: f32,
+    /// [Claude] 1.0.13 (Franz): Salin opens in Simple mode until "Open the
+    /// full app" is pressed; from then on it opens the full app (off when
+    /// missing, so an older settings file opens Simple mode once).
+    pub full_app: bool,
+    /// [Claude] 1.0.13 (Franz): the folder the person picked for the speech
+    /// models (all of Salin's models go there). None: <Salin's folder>\models.
+    pub model_folder: Option<PathBuf>,
+    /// [Claude] 1.0.17 (Franz): Live > Voice, the Gemini engine's spoken
+    /// translation (off when missing).
+    pub speech: crate::speech::SpeechSettings,
+}
+
+/// [Claude] 1.0.11: a value this Salin can't read gives its default.
+fn lenient<'de, D: serde::Deserializer<'de>, T: Default + serde::de::DeserializeOwned>(d: D) -> Result<T, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).unwrap_or_default())
 }
 
 impl Default for Settings {
@@ -55,9 +88,18 @@ impl Default for Settings {
             whisper_model: crate::model::WhisperModel::default(),
             window_size: None,
             window_maximized: false,
-            dock: crate::dock::DockState::default(),
+            tab: crate::tabs::MainTab::Live,
+            media_view: crate::voiceid_page::MediaView::People,
             music: MusicSwitch::Off,
             minimize_to_tray: true,
+            engine: EngineChoice::Auto,
+            developer_mode: false,
+            layout: crate::tabs::PageLayout::Wide,
+            live_split: crate::tabs::LIVE_SPLIT,
+            media_split: crate::tabs::MEDIA_SPLIT,
+            full_app: false,
+            model_folder: None,
+            speech: crate::speech::SpeechSettings::default(),
         }
     }
 }
@@ -126,6 +168,14 @@ mod tests {
         settings.overlay_position = Some([120.0, 840.0]);
         settings.overlay_size = Some([900.0, 150.0]);
         settings.minimize_to_tray = false;
+        settings.layout = crate::tabs::PageLayout::Narrow;
+        settings.live_split = 0.6;
+        settings.media_split = 0.5;
+        settings.overlay.hide_controls = false;
+        settings.full_app = true;
+        settings.overlay.fixed_size = true;
+        settings.model_folder = Some(PathBuf::from("D:/Speech models"));
+        settings.speech = crate::speech::SpeechSettings { enabled: true, voice: "Kore".to_owned(), device: Some("{0.0.0.00000000}.{test}".to_owned()), volume: 0.5 };
         save(&path, &settings).unwrap();
         match load(&path) {
             Loaded::Ok(loaded) => assert_eq!(loaded, settings),
@@ -147,8 +197,42 @@ mod tests {
                 assert_eq!(loaded.mode, TranslationMode::AutoNonEnglish);
                 // [Claude] 1.0.9: older files: minimizing goes to the tray.
                 assert!(loaded.minimize_to_tray);
+                // [Claude] 1.0.11: older files keep developer mode off.
+                assert!(!loaded.developer_mode);
+                // [Claude] 1.0.12: older files open in the Wide layout with
+                // the dividers at their defaults and the overlay's controls
+                // hidden until hovered.
+                assert_eq!(loaded.layout, crate::tabs::PageLayout::Wide);
+                assert_eq!(loaded.live_split, crate::tabs::LIVE_SPLIT);
+                assert_eq!(loaded.media_split, crate::tabs::MEDIA_SPLIT);
+                assert!(loaded.overlay.hide_controls);
+                // [Claude] 1.0.13: older files open Simple mode, with the
+                // models in Salin's own folder.
+                assert!(!loaded.full_app);
+                assert_eq!(loaded.model_folder, None);
+                // [Claude] 1.0.17: older files have the voice off.
+                assert_eq!(loaded.speech, crate::speech::SpeechSettings::default());
             }
             _ => panic!("partial settings did not load"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// [Claude] 1.0.11: a 1.0.10 file with the old dock layout and the Race
+    /// engine loads; the layout is ignored and the tab starts on Live.
+    #[test]
+    fn file_from_1_0_10_loads() {
+        let dir = temp_dir("old");
+        let path = settings_path(&dir);
+        fs::write(&path, r#"{ "dock": {"panels":[["Media"],["People"],["Translate"]],"active":[0,0,0],"split":0.5}, "engine": "race", "tab": "nonsense", "minimize_to_tray": false }"#).unwrap();
+        match load(&path) {
+            Loaded::Ok(loaded) => {
+                assert_eq!(loaded.engine, EngineChoice::Race);
+                assert_eq!(loaded.tab, crate::tabs::MainTab::Live);
+                assert!(!loaded.minimize_to_tray);
+                assert!(!loaded.developer_mode);
+            }
+            _ => panic!("a 1.0.10 settings file did not load"),
         }
         let _ = fs::remove_dir_all(&dir);
     }

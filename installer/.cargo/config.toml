@@ -1,0 +1,4 @@
+# Setup must start on a PC without Microsoft's Visual C++ runtime (it installs it), so its
+# own C runtime is built in.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

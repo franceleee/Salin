@@ -126,7 +126,9 @@ function Invoke-SalinBuild([string]$reason) {
         Move-RunningExecutables
         # stderr is merged inside cmd.exe so compiler messages are not
         # PowerShell errors; every line goes to the log too.
-        & $env:ComSpec /d /c 'powershell -NoProfile -ExecutionPolicy Bypass -File Build-Salin.ps1 2>&1' |
+        # [Claude] 1.0.11 (Franz): the quick build (seconds, not minutes);
+        # Salin Setup uses the full build (Build-Salin.ps1 without -Quick).
+        & $env:ComSpec /d /c 'powershell -NoProfile -ExecutionPolicy Bypass -File Build-Salin.ps1 -Quick 2>&1' |
             ForEach-Object { Add-Content -Path $buildLog -Value "$_"; Write-Host "$_" }
         $exitCode = $LASTEXITCODE
     } catch {
@@ -155,14 +157,15 @@ $host.UI.RawUI.WindowTitle = 'Salin auto-builder'
 Write-Host 'Salin auto-builder: watching target\.build_trigger and .git\ORIG_HEAD (GitHub Desktop pulls). Close this window to stop.'
 $last = @{ Trigger = (Get-Stamp $trigger); Pull = (Get-Stamp $origHead) }
 while ($true) {
-    Start-Sleep -Seconds 2
+    # [Claude] 1.0.11 (Franz): shorter waits (was 2 s and 3 s).
+    Start-Sleep -Milliseconds 500
     $now = @{ Trigger = (Get-Stamp $trigger); Pull = (Get-Stamp $origHead) }
     $reasons = @()
     if ($now.Trigger -ne $last.Trigger) { $reasons += 'build trigger' }
     if ($now.Pull -ne $last.Pull) { $reasons += 'GitHub pull' }
     if ($reasons.Count -eq 0) { continue }
     # Let a pull finish writing files before building.
-    Start-Sleep -Seconds 3
+    Start-Sleep -Milliseconds 800
     $last = @{ Trigger = (Get-Stamp $trigger); Pull = (Get-Stamp $origHead) }
     Invoke-SalinBuild ($reasons -join ', ') | Out-Null
     Write-Host 'Watching again.'

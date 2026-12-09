@@ -380,6 +380,17 @@ impl SpeakerFinder {
         }
     }
 
+    /// [Claude] 1.0.13: the models folder was changed (Simple mode's Install
+    /// model). Models loaded from the old folder are let go.
+    pub fn set_models_dir(&mut self, voiceprint_path: PathBuf) {
+        if let Some(dir) = voiceprint_path.parent() {
+            self.models_dir = dir.to_path_buf();
+        }
+        self.voiceprint_path = voiceprint_path;
+        self.segmenter = Arc::new(Mutex::new(None));
+        self.isolator = Arc::new(Mutex::new(None));
+    }
+
     pub fn segmentation_ready(&self) -> bool {
         model::file_is_ready(&model::SEGMENTATION, &self.models_dir.join(model::SEGMENTATION.file))
     }
@@ -498,7 +509,7 @@ impl SpeakerFinder {
     pub fn start_find(&mut self, s: &FindSettings) -> Vec<Action> {
         let Some(original) = self.original.clone() else { return vec![Action::Problem("Open a file first.".to_owned())] };
         if !self.segmentation_ready() {
-            return vec![Action::Problem("Download the speaker-finding model first (Speakers tab).".to_owned())];
+            return vec![Action::Problem("Download the speaker-finding model first (Media > Speakers).".to_owned())];
         }
         if s.isolate && self.isolation_ready() && self.voices.is_none() {
             // Clean the voices first, then find.
@@ -824,7 +835,7 @@ impl SpeakerFinder {
                                 let name = store.card(card).map(|c| c.name.clone()).unwrap_or_default();
                                 let how = if cleaned { " (voices cleaned)" } else { "" };
                                 actions.push(Action::Note(if new_card {
-                                    format!("Made a new VoiceID from {speech:.1} s of speech{how}. Type the person's name in the People tab.")
+                                    format!("Made a new VoiceID from {speech:.1} s of speech{how}. Type the person's name in Media > People.")
                                 } else {
                                     format!("Added {speech:.1} s of speech to {name}{how}.")
                                 }));
@@ -1182,7 +1193,7 @@ impl SpeakerFinder {
     fn queue_clip(&mut self, store: &mut Store, card: u64, ids: Vec<u64>, whole: Option<u32>, s: &FindSettings) -> Vec<Action> {
         let name = store.card(card).map(|c| c.name.clone()).unwrap_or_default();
         if !self.voiceprint_path.exists() {
-            return vec![Action::Note(format!("Given to {name}. Download the voiceprint model (People tab) so {name}'s card can learn this voice."))];
+            return vec![Action::Note(format!("Given to {name}. Download the voiceprint model (Media > People) so {name}'s card can learn this voice."))];
         }
         if self.clip_busy {
             self.pending_clips.push_back((card, ids, whole));
@@ -1490,7 +1501,7 @@ impl SpeakerFinder {
             1 => {
                 // Voice isolation.
                 controls::section_title(ui, "Voice isolation");
-                if ui.checkbox(&mut s.isolate, "Remove music and background sound").on_hover_text("Strips background music, laughter and sound effects so only voices are left, before finding speakers and making voiceprints. Live lines are cleaned too (Matching tab).").changed() && s.isolate && self.isolation_ready() && have_media {
+                if ui.checkbox(&mut s.isolate, "Remove music and background sound").on_hover_text("Strips background music, laughter and sound effects so only voices are left, before finding speakers and making voiceprints. Live lines are cleaned too (Media > Matching).").changed() && s.isolate && self.isolation_ready() && have_media {
                     self.start_isolation();
                 }
                 ui.add_enabled_ui(s.isolate, |ui| {
@@ -1559,7 +1570,7 @@ impl SpeakerFinder {
                 ui.horizontal(|ui| {
                     let can = have_media && self.segmentation_ready() && voiceprint_ready && self.finding.is_none();
                     let hint = if !voiceprint_ready {
-                        "Download the voiceprint model first (People tab)"
+                        "Download the voiceprint model first (Media > People)"
                     } else if !self.segmentation_ready() {
                         "Download the speaker-finding model first"
                     } else {
@@ -2229,7 +2240,7 @@ impl SpeakerFinder {
         let mut actions = Vec::new();
         controls::section_title(ui, "Voice map");
         if self.pieces.is_empty() {
-            ui.label(RichText::new("Press Find speakers (Media, under the timeline, or the Speakers tab) first. Every piece then shows up here as a dot; pieces that sound alike sit close together.").size(11.0).color(theme::muted()));
+            ui.label(RichText::new("Press Find speakers (Media, under the timeline, or Media > Speakers) first. Every piece then shows up here as a dot; pieces that sound alike sit close together.").size(11.0).color(theme::muted()));
             return actions;
         }
         let points = self.map_points();

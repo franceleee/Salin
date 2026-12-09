@@ -1,4 +1,4 @@
-use crate::events::{MusicSwitch, TranscriptEntry, TranslationMode, UiEvent};
+use crate::events::{Activity, MusicSwitch, TranscriptEntry, TranslationMode, UiEvent};
 use crate::music::{self, History, Label, MusicDetector, SongTracker, VocalStream};
 use crate::songs::Library;
 use crate::voiceid::{Matcher, SpeakerLabel};
@@ -35,7 +35,31 @@ const MIN_WHISPER_AUDIO: usize = SAMPLE_RATE + SAMPLE_RATE / 10;
 /// skipped so the subtitles stay close to what is playing now.
 const MAX_BACKLOG: usize = SAMPLE_RATE * 12;
 /// Re-check the spoken language this often in Automatic mode.
-const LANGUAGE_REFRESH: Duration = Duration::from_secs(30);
+/// [Claude] 1.0.19 (Franz): every finished line with an NVIDIA card, every
+/// 5 s on the processor (a check costs an extra pass). It was every 30 s, so
+/// one wrong "English" guess left everything untranslated for half a minute.
+pub(crate) const LANGUAGE_REFRESH: Duration = Duration::from_secs(if cfg!(feature = "cuda") { 0 } else { 5 });
+
+/// [Claude] 1.0.19: the language mode and the picked language, shared with
+/// the window so a change applies at once.
+pub type LanguageChoice = Arc<Mutex<(TranslationMode, String)>>;
+
+/// Louder than this, the PC counts as playing something.
+const SOUND_RMS: f32 = 0.003;
+
+/// [Claude] 1.0.19: what to say Salin is doing between lines, from how long
+/// ago sound and speech were last heard.
+fn activity_now(sound_ago: Duration, speech_ago: Duration, speaking: bool) -> Activity {
+    if speaking {
+        Activity::Speech
+    } else if sound_ago > Duration::from_secs(2) {
+        Activity::Quiet
+    } else if speech_ago > Duration::from_secs(6) {
+        Activity::NoSpeech
+    } else {
+        Activity::Listening
+    }
+}
 /// [Claude] 1.0.5: the live (unfinished) line is refreshed as often as the
 /// PC allows: at least this far apart, and never more often than twice the
 /// time the last refresh took.
@@ -491,7 +515,7 @@ impl MusicWorker {
                     Err(error) => self.report(format!("Music mode could not load voice isolation, so songs are written out with the music in: {error}"), events),
                 }
             } else {
-                self.report("Voice isolation is not installed (Speakers tab), so Music mode writes songs out with the music in, and Auto only switches on for songs already in the library.".to_owned(), events);
+                self.report("Voice isolation is not installed (Media > Speakers), so Music mode writes songs out with the music in, and Auto only switches on for songs already in the library.".to_owned(), events);
             }
         }
         self.isolator.as_mut()
@@ -642,15 +666,16 @@ fn lyric_entry(start_seconds: f64, end_seconds: f64, text: &str, source_code: St
 
 pub fn run_translation_worker(
     model: EngineModel,
-    mode: TranslationMode,
-    manual_language: String,
+    choice: LanguageChoice,
     audio_rx: Receiver<Vec<f32>>,
     events: Sender<UiEvent>,
     stop: Arc<AtomicBool>,
     voice: Option<VoiceSetup>,
     music_setup: MusicSetup,
 ) -> Result<()> {
-    let mut music = MusicWorker::new(music_setup, model.vad_path.clone(), mode, &manual_language);
+    let mut chosen = choice.lock().map(|c| c.clone()).map_err(|_| anyhow::anyhow!("the language choice could not be read"))?;
+    let mut mode = chosen.0;
+    let mut music = MusicWorker::new(music_setup, model.vad_path.clone(), mode, &chosen.1);
     let mut namer = SpeakerNamer { setup: voice, model: None, reported: None, isolator: None, isolation_failed: false };
     let _ = events.send(UiEvent::Status(format!("Loading {}", model.name)));
     let use_gpu = cfg!(feature = "cuda");
@@ -673,11 +698,11 @@ pub fn run_translation_worker(
         }
     };
     let mut ready = VecDeque::<Phrase>::new();
-    let mut language = LanguageCache {
-        code: matches!(mode, TranslationMode::Manual).then(|| manual_language.clone()),
-        checked_at: None,
-        fixed: matches!(mode, TranslationMode::Manual),
-    };
+    let mut language = LanguageCache::for_mode(mode, &chosen.1);
+    let started_at = Instant::now();
+    let (mut sound_at, mut speech_at) = (None::<Instant>, started_at);
+    let mut no_words_until = started_at;
+    let mut shown_activity = None;
     // Measured processing time per second of audio; drives the live line.
     let mut speed_ratio = 1.0_f32;
     let mut last_partial = Instant::now();
@@ -685,9 +710,21 @@ pub fn run_translation_worker(
     let mut audio_open = true;
 
     while !stop.load(Ordering::Relaxed) {
+        // [Claude] 1.0.19: a new language mode or language applies at once.
+        if let Ok(now) = choice.lock() {
+            if *now != chosen {
+                chosen = now.clone();
+                mode = chosen.0;
+                language = LanguageCache::for_mode(mode, &chosen.1);
+                music.language = LanguageCache::for_mode(mode, &chosen.1);
+            }
+        }
         if audio_open {
             match audio_rx.recv_timeout(Duration::from_millis(60)) {
                 Ok(block) => {
+                    if rms(&block) > SOUND_RMS {
+                        sound_at = Some(Instant::now());
+                    }
                     splitter.push(&block, &mut ready);
                     music.history.push(&block);
                 }
@@ -695,6 +732,9 @@ pub fn run_translation_worker(
                 Err(RecvTimeoutError::Disconnected) => audio_open = false,
             }
             while let Ok(block) = audio_rx.try_recv() {
+                if rms(&block) > SOUND_RMS {
+                    sound_at = Some(Instant::now());
+                }
                 splitter.push(&block, &mut ready);
                 music.history.push(&block);
             }
@@ -709,6 +749,22 @@ pub fn run_translation_worker(
         // [Claude] 1.0.6: Music mode: saved lines due now, and the sung lines.
         for show in music.update(&events) {
             let _ = events.send(UiEvent::Transcript(lyric_entry(show.start, show.end, &show.text, "und".to_owned(), show.song)));
+        }
+        // [Claude] 1.0.19: say what is happening, when it changes.
+        let speaking = splitter.in_speech;
+        if speaking {
+            speech_at = Instant::now();
+        }
+        let activity = if music.active {
+            Activity::Song
+        } else if !speaking && Instant::now() < no_words_until {
+            Activity::NoWords
+        } else {
+            activity_now(sound_at.map_or(Duration::MAX, |at| at.elapsed()), speech_at.elapsed(), speaking)
+        };
+        if shown_activity != Some(activity) {
+            shown_activity = Some(activity);
+            let _ = events.send(UiEvent::Activity(activity));
         }
         if music.active {
             // Speech phrases are not used while songs are written out.
@@ -728,10 +784,13 @@ pub fn run_translation_worker(
                 let to = from + phrase.samples.len() as u64;
                 if music.tracker.wants(from, to) {
                     let started = Instant::now();
+                    shown_activity = Some(Activity::Writing);
+                    let _ = events.send(UiEvent::Activity(Activity::Writing));
                     let text = music.lyric(&phrase.samples, &mut state, mode, threads, &events)?;
                     let seconds = phrase.samples.len() as f32 / SAMPLE_RATE as f32;
                     speed_ratio = started.elapsed().as_secs_f32() / seconds.max(0.5);
                     music.tracker.heard(from, to, text.clone());
+                    speech_at = Instant::now();
                     if !text.is_empty() {
                         let code = music.language.code.clone().unwrap_or_else(|| "und".to_owned());
                         let name = whisper_rs::get_lang_id(&code).and_then(get_lang_str_full).unwrap_or("Unknown").to_owned();
@@ -773,6 +832,8 @@ pub fn run_translation_worker(
 
         if let Some(phrase) = ready.pop_front() {
             let started = Instant::now();
+            shown_activity = Some(Activity::Writing);
+            let _ = events.send(UiEvent::Activity(Activity::Writing));
             let lines = transcribe(&mut state, &phrase.samples, mode, &mut language, threads, false, false, &events)?;
             let seconds = phrase.samples.len() as f32 / SAMPLE_RATE as f32;
             speed_ratio = started.elapsed().as_secs_f32() / seconds.max(0.5);
@@ -783,7 +844,11 @@ pub fn run_translation_worker(
             let source_name = whisper_rs::get_lang_id(&source_code).and_then(get_lang_str_full).unwrap_or("Unknown").to_owned();
             let translated = source_code != "en";
             let text = lines.join(" ");
-            if !text.is_empty() {
+            // The wait for Whisper is not a stretch without speech.
+            speech_at = Instant::now();
+            if text.is_empty() {
+                no_words_until = Instant::now() + Duration::from_secs(3);
+            } else {
                 let speaker = namer.name(&phrase.samples, &events);
                 let _ = events.send(UiEvent::Transcript(TranscriptEntry {
                     start,
@@ -806,7 +871,7 @@ pub fn run_translation_worker(
         // Nothing finished yet: show what is being said right now, but only
         // when this PC is fast enough that it will not delay the final text.
         let interval = PARTIAL_MIN_INTERVAL.max(partial_cost * 2);
-        if !music.active && speed_ratio < PARTIAL_SPEED_LIMIT && last_partial.elapsed() >= interval && !language.is_stale() {
+        if !music.active && speed_ratio < PARTIAL_SPEED_LIMIT && last_partial.elapsed() >= interval && language.code.is_some() {
             if let Some(audio) = splitter.in_progress() {
                 let audio = audio.to_vec();
                 last_partial = Instant::now();
@@ -876,7 +941,9 @@ pub(crate) fn decode(
     // detection pass on every window.
     // [Claude] 1.0.6: songs switch languages often, so each sung line is
     // checked.
-    let detect = matches!(mode, TranslationMode::AutoNonEnglish) && !partial && (language.is_stale() || lyrics);
+    // [Claude] 1.0.19: Always English re-checks too; it kept its first guess
+    // for the whole session.
+    let detect = !matches!(mode, TranslationMode::Manual) && !partial && (language.is_stale() || lyrics);
     let code = if detect { None } else { language.code.clone() };
     let translate = match mode {
         TranslationMode::AlwaysEnglish => true,
@@ -919,7 +986,7 @@ pub(crate) fn decode(
     }
     state.full(params, audio).context("Whisper could not transcribe this audio")?;
 
-    if detect || matches!(mode, TranslationMode::AlwaysEnglish) && language.is_stale() {
+    if detect {
         let id = state.full_lang_id_from_state();
         if let Some(found) = get_lang_str(id) {
             let name = get_lang_str_full(id).unwrap_or("Unknown").to_owned();
@@ -1041,6 +1108,28 @@ fn collapse_repeats_upto(text: &str, longest: usize) -> String {
 mod tests {
     use super::*;
 
+    /// [Claude] 1.0.19: what the screen says between lines.
+    #[test]
+    fn activity_says_why_nothing_is_showing() {
+        let s = Duration::from_secs;
+        assert_eq!(activity_now(s(0), s(0), true), Activity::Speech);
+        assert_eq!(activity_now(s(5), s(5), false), Activity::Quiet);
+        assert_eq!(activity_now(s(0), s(3), false), Activity::Listening);
+        assert_eq!(activity_now(s(0), s(10), false), Activity::NoSpeech);
+        assert_eq!(activity_now(Duration::MAX, s(10), false), Activity::Quiet);
+    }
+
+    #[test]
+    fn the_language_is_not_kept_for_thirty_seconds() {
+        assert!(LANGUAGE_REFRESH <= Duration::from_secs(5));
+        let mut cache = LanguageCache::for_mode(TranslationMode::AutoNonEnglish, "ja");
+        assert!(cache.is_stale(), "nothing heard yet");
+        cache.code = Some("en".to_owned());
+        cache.checked_at = Instant::now().checked_sub(Duration::from_secs(6));
+        assert!(cache.is_stale());
+        assert!(!LanguageCache::for_mode(TranslationMode::Manual, "ja").is_stale(), "a picked language is never re-checked");
+    }
+
     fn tone(seconds: f32, amplitude: f32) -> Vec<f32> {
         let n = (seconds * SAMPLE_RATE as f32) as usize;
         (0..n).map(|i| amplitude * ((i as f32) * 0.07).sin()).collect()
@@ -1120,7 +1209,7 @@ mod tests {
         let worker_stop = stop.clone();
         let worker = std::thread::spawn(move || {
             let vad_path = std::env::var("SALIN_TEST_VAD").unwrap_or_default().into();
-            run_translation_worker(EngineModel { path: model.into(), name: "test model", vad_path }, mode, "en".into(), audio_rx, events_tx, worker_stop, None, MusicSetup::off())
+            run_translation_worker(EngineModel { path: model.into(), name: "test model", vad_path }, Arc::new(Mutex::new((mode, "en".into()))), audio_rx, events_tx, worker_stop, None, MusicSetup::off())
         });
         loop {
             match events_rx.recv().unwrap() {
@@ -1160,6 +1249,7 @@ mod tests {
                 UiEvent::Status(s) => println!("[{now:5.1}s] status: {s}"),
                 UiEvent::Warning(w) => println!("[{now:5.1}s] warning: {w}"),
                 UiEvent::LanguageDetected { code, .. } => println!("[{now:5.1}s] language: {code}"),
+                UiEvent::Activity(activity) => println!("[{now:5.1}s] doing: {activity:?}"),
                 UiEvent::Error(e) => panic!("{e}"),
                 _ => {}
             }
@@ -1208,7 +1298,7 @@ mod tests {
         let worker_stop = stop.clone();
         let vad_path = models.join(model::VAD.file);
         let worker = std::thread::spawn(move || {
-            run_translation_worker(EngineModel { path: model.into(), name: "test model", vad_path }, TranslationMode::AutoNonEnglish, "en".into(), audio_rx, events_tx, worker_stop, None, setup)
+            run_translation_worker(EngineModel { path: model.into(), name: "test model", vad_path }, Arc::new(Mutex::new((TranslationMode::AutoNonEnglish, "en".into()))), audio_rx, events_tx, worker_stop, None, setup)
         });
         loop {
             match events_rx.recv().unwrap() {

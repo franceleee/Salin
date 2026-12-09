@@ -1,0 +1,18 @@
+[package]
+name = "salin_setup"
+version = "1.0.10"
+edition = "2021"
+description = "Installer for Salin"
+
+[dependencies]
+eframe = "0.29"
+rfd = "0.15"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[build-dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = "s"

@@ -71,6 +71,38 @@ pub struct Keys {
     pub people: bool,
 }
 
+/// [Claude] 1.0.11 (Franz): what the Media page shows under the player
+/// (one page, no side panels).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaView {
+    #[default]
+    People,
+    Speakers,
+    Map,
+    Matching,
+    Songs,
+}
+
+impl MediaView {
+    pub const ALL: [(MediaView, &'static str, &'static str); 5] = [
+        (MediaView::People, "People", "Your VoiceID cards (one per person) and collections."),
+        (MediaView::Speakers, "Speakers", "Voice isolation, Find speakers and the speakers found in the file."),
+        (MediaView::Map, "Map", "Every piece as a dot; pieces that sound alike sit close together."),
+        (MediaView::Matching, "Matching", "When a live line gets a name, and how the name looks."),
+        (MediaView::Songs, "Songs", "The songs Salin has heard: their lyrics, names and exports."),
+    ];
+}
+
+/// [Claude] 1.0.11: what the app draws inside the Media page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MediaExtra {
+    /// The song lyrics row under the player controls.
+    LyricsRow,
+    /// The Songs view.
+    Songs,
+}
+
 /// [Claude] 1.0.3: the smallest a card gets in the People grid.
 const CARD_MIN_WIDTH: f32 = 190.0;
 /// [Claude] 1.0.3: the width of the selected person's details beside the grid.
@@ -166,6 +198,19 @@ impl VoiceIdPage {
         }
     }
 
+    /// [Claude] 1.0.13: the models folder was changed (Simple mode's Install
+    /// model): the voiceprint model is looked for at this path from now on.
+    pub fn set_model_path(&mut self, model_path: PathBuf) {
+        if model_path == self.model_path {
+            return;
+        }
+        if let Ok(mut model) = self.model.lock() {
+            *model = None;
+        }
+        self.finder.set_models_dir(model_path.clone());
+        self.model_path = model_path;
+    }
+
     fn note(&mut self, text: impl Into<String>) {
         self.message = Some((text.into(), theme::muted()));
     }
@@ -214,7 +259,7 @@ impl VoiceIdPage {
                                 self.added.push(AddedClip { start, end, card });
                                 let prints = format!("{pieces} voiceprint{}", if pieces == 1 { "" } else { "s" });
                                 if self.new_card.take() == Some(card) {
-                                    self.note(format!("Made a new VoiceID from {speech:.1} s of speech ({prints}). Type the person's name in the People tab."));
+                                    self.note(format!("Made a new VoiceID from {speech:.1} s of speech ({prints}). Type the person's name in Media > People."));
                                 } else {
                                     let name = store.card(card).map(|c| c.name.clone()).unwrap_or_default();
                                     self.note(format!("Added {speech:.1} s of speech to {name} ({prints})."));
@@ -734,19 +779,77 @@ impl VoiceIdPage {
     /// [Claude] 1.0.3: the Media tab: the video fills the top of the panel;
     /// the controls, timeline, speaker lanes and Test scroll under it.
     /// [Claude] 1.0.6: extra draws the song lyrics row under the controls.
-    pub fn media_tab(&mut self, ui: &mut egui::Ui, store: &mut Store, settings: &MatchSettings, model_ready: bool, extra: &mut dyn FnMut(&mut egui::Ui)) -> bool {
+    /// [Claude] 1.0.11 (Franz): the whole Media page, one page: the video on
+    /// top; under it, in one scroll, the controls, timeline, lanes and Test,
+    /// then a People / Speakers / Map / Matching / Songs switch and the part
+    /// picked. Cards and lanes are on the same page, so pieces can still be
+    /// dragged from a lane onto a card.
+    #[allow(clippy::too_many_arguments)]
+    /// [Claude] 1.0.12 (Franz): with `split` (the Wide layout) the player is
+    /// a column on the left and the People / Speakers / … switch with its part
+    /// a column on the right, split by a divider that can be dragged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn media_tab(&mut self, ui: &mut egui::Ui, store: &mut Store, settings: &mut MatchSettings, model_ready: bool, view: &mut MediaView, split: Option<&mut f32>, extra: &mut dyn FnMut(&mut egui::Ui, MediaExtra)) -> bool {
         let mut changed = false;
-        let inner = ui.max_rect().shrink2(Vec2::new(8.0, 6.0));
+        let inner = ui.available_rect_before_wrap().shrink2(Vec2::new(8.0, 6.0));
+        if let Some(fraction) = split {
+            let (left, right) = crate::tabs::split(ui, inner, "media", fraction, crate::tabs::MEDIA_SPLIT);
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(left).id_salt("salin_media_player"), |ui| {
+                let width = ui.available_width();
+                let height = ui.available_height();
+                // The video fills the column's width, up to 60 % of its height.
+                let video_height = (width * 9.0 / 16.0).min(height * 0.6).max((height * 0.3).min(120.0));
+                self.video(ui, store, settings, Vec2::new(width, video_height));
+                egui::ScrollArea::vertical().id_salt("salin_media_player_scroll").auto_shrink([false, false]).drag_to_scroll(false).show(ui, |ui| {
+                    ui.set_max_width(width);
+                    changed |= self.player_area(ui, store, settings, model_ready, &mut |ui| extra(ui, MediaExtra::LyricsRow));
+                    ui.add_space(12.0);
+                });
+            });
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(right).id_salt("salin_media_side"), |ui| {
+                let width = ui.available_width();
+                egui::ScrollArea::vertical().id_salt("salin_media_side_scroll").auto_shrink([false, false]).drag_to_scroll(false).show(ui, |ui| {
+                    ui.set_max_width(width);
+                    if crate::tabs::switch_row(ui, view, &MediaView::ALL) {
+                        ui.ctx().request_repaint();
+                    }
+                    ui.add_space(6.0);
+                    match *view {
+                        MediaView::People => changed |= self.people_tab(ui, store, settings, model_ready),
+                        MediaView::Speakers => changed |= self.speakers_tab(ui, store, settings, model_ready),
+                        MediaView::Map => changed |= self.map_tab(ui, store, settings),
+                        MediaView::Matching => self.matching_tab(ui, store, settings),
+                        MediaView::Songs => extra(ui, MediaExtra::Songs),
+                    }
+                    ui.add_space(12.0);
+                });
+            });
+            return changed;
+        }
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| {
             let width = ui.available_width();
-            let test_height = if self.test_lines.is_empty() && self.testing.is_none() { 0.0 } else { 150.0 };
-            let toolbar = if self.finder.groups.is_empty() { 0.0 } else { 30.0 };
-            let below = 240.0 + test_height + self.finder.lanes_height() + toolbar;
-            let video_height = (ui.available_height() - below).min(width * 9.0 / 16.0).max((ui.available_height() * 0.35).min(120.0));
+            let height = ui.available_height();
+            // The video takes at most about 45 % of the page, so the controls
+            // and lanes show without scrolling.
+            let video_height = (height * 0.45).min(width * 9.0 / 16.0).max((height * 0.3).min(120.0));
             self.video(ui, store, settings, Vec2::new(width, video_height));
             egui::ScrollArea::vertical().id_salt("salin_media_scroll").auto_shrink([false, false]).drag_to_scroll(false).show(ui, |ui| {
                 ui.set_max_width(width);
-                changed |= self.player_area(ui, store, settings, model_ready, extra);
+                changed |= self.player_area(ui, store, settings, model_ready, &mut |ui| extra(ui, MediaExtra::LyricsRow));
+                ui.add_space(6.0);
+                controls::section_divider(ui);
+                if crate::tabs::switch_row(ui, view, &MediaView::ALL) {
+                    ui.ctx().request_repaint();
+                }
+                ui.add_space(6.0);
+                match *view {
+                    MediaView::People => changed |= self.people_tab(ui, store, settings, model_ready),
+                    MediaView::Speakers => changed |= self.speakers_tab(ui, store, settings, model_ready),
+                    MediaView::Map => changed |= self.map_tab(ui, store, settings),
+                    MediaView::Matching => self.matching_tab(ui, store, settings),
+                    MediaView::Songs => extra(ui, MediaExtra::Songs),
+                }
+                ui.add_space(12.0);
             });
         });
         changed
@@ -1120,7 +1223,7 @@ impl VoiceIdPage {
                 }
                 // [Claude] 1.0.1: Find speakers (its settings are on the Speakers tab).
                 let can_find = active && model_ready;
-                let find_hint = if !model_ready { "Download the voiceprint model first" } else { "Find who speaks when in the whole file, with start and end marks (settings: Speakers tab)" };
+                let find_hint = if !model_ready { "Download the voiceprint model first" } else { "Find who speaks when in the whole file, with start and end marks (settings: Media > Speakers)" };
                 if ui.add_enabled(can_find, egui::Button::new("Find speakers")).on_hover_text(find_hint).on_disabled_hover_text(find_hint).clicked() {
                     self.show_speakers = true;
                     let actions = self.finder.start_find(&settings.find);
@@ -1176,7 +1279,7 @@ impl VoiceIdPage {
             }
         });
         if !model_ready && active {
-            ui.label(RichText::new("Download the voiceprint model (People tab) to add clips.").size(10.0).color(WARN));
+            ui.label(RichText::new("Download the voiceprint model (Media > People) to add clips.").size(10.0).color(WARN));
         }
         changed
     }
@@ -1671,9 +1774,9 @@ fn matching_settings(ui: &mut egui::Ui, store: &Store, s: &mut MatchSettings, is
             controls::dropdown_row(ui, "salin_match_style", "Show as", "Name: \"Ana: text\". Colour: the line in Ana's colour.", &mut s.style, &styles);
             ui.checkbox(&mut s.show_percent, "Show how sure (%)").on_hover_text("Adds the match percentage, handy while tuning.");
             // [Claude] 1.0.1: voice isolation for live lines.
-            ui.checkbox(&mut s.clean_live, "Remove music before naming").on_hover_text("Cleans each translated line's sound (music, laughter, effects) before comparing its voice, with the Strength from the Speakers tab. Only the naming uses it; the translation hears the normal sound. Adds about 0.2 s per line.");
+            ui.checkbox(&mut s.clean_live, "Remove music before naming").on_hover_text("Cleans each translated line's sound (music, laughter, effects) before comparing its voice, with the Strength from Media > Speakers. Only the naming uses it; the translation hears the normal sound. Adds about 0.2 s per line.");
             if s.clean_live && !isolation_ready {
-                ui.label(RichText::new("Needs the voice isolation models (download them on the Speakers tab). Until then lines are compared as they are.").size(10.0).color(WARN));
+                ui.label(RichText::new("Needs the voice isolation models (download them on Media > Speakers). Until then lines are compared as they are.").size(10.0).color(WARN));
             }
         }
         1 => {
@@ -1878,7 +1981,10 @@ mod tests {
                         egui::CentralPanel::default().show(ctx, |ui| {
                             match tab {
                                 0 => {
-                                    page.media_tab(ui, &mut store, &settings, true, &mut |_| {});
+                                    // [Claude] 1.0.12: the Wide layout's two columns when there is room.
+                                    let mut split = crate::tabs::MEDIA_SPLIT;
+                                    let split = if size.x >= crate::tabs::WIDE_MIN_WIDTH { Some(&mut split) } else { None };
+                                    page.media_tab(ui, &mut store, &mut settings, true, &mut MediaView::People, split, &mut |_, _| {});
                                 }
                                 1 => {
                                     page.people_tab(ui, &mut store, &settings, true);
