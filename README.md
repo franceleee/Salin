@@ -1,8 +1,12 @@
-# Salin 1.0.19
+# Salin 1.0.20
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.20: one build script
+
+- `Build-Salin.ps1` makes the release build that `Install-Salin.ps1` and Salin Setup use. No changes to the app itself.
 
 ## 1.0.19: songs in other languages, and only the settings that apply
 
@@ -53,7 +57,7 @@ A standalone Windows desktop app that listens to PC playback audio (YouTube, vid
   - **Hide the controls until I hover** (on by default) keeps the bar, buttons and frame invisible until the mouse is over the overlay.
   - Locked, pointing at it shows only a lock button, which unlocks it.
 
-## 1.0.11: one page at a time, Gemini built in, quick rebuilds
+## 1.0.11: one page at a time, Gemini built in
 
 - **Three tabs, one page each**: **Live**, **Media** and **Guide** (Ctrl+1/2/3). The page in front fills the window; there are no panels, dividers or tabs to move. The ten old tabs are merged:
   - **Live** has the transcript, Translate, Detected language, Engine, Music, Speaker names, the subtitle overlay's settings, and the app settings (models, tray, developer mode).
@@ -61,7 +65,6 @@ A standalone Windows desktop app that listens to PC playback audio (YouTube, vid
 - **Gemini Live Translate** (from the gemini-test branch) is now a regular engine, next to Whisper. It needs a `GEMINI_API_KEY` and sends the PC's sound to Google while it runs.
 - **Automatic engine** (the default for new installs) uses the race results: **Whisper** with an NVIDIA card (in the race it showed the same words 1.4–1.9 s sooner) and **Gemini** without one (about 1 s, against about 20 s a line for Whisper on a laptop processor).
 - **Developer mode** (Live → App → Developer) holds the Whisper vs Gemini race. The race now gives an answer: which engine showed the same three-word phrases sooner, by how much, plus **Use Whisper / Use Gemini**.
-- **Quick rebuilds**: `build.bat` and `watch.bat` build with a lighter `quick` profile (no LTO, all cores, incremental, Rust's rust-lld linker). On the laptop a one-line change rebuilt in about 16 s instead of 1 min 46 s. `Build-Salin.ps1` without `-Quick` is still the full release build, and Salin Setup refuses to pack a quick build.
 
 ## 1.0.10: Salin Setup
 
@@ -154,15 +157,6 @@ Source: [installer/](installer/README.md).
 3. The installer copies the source files to the install folder when needed, builds Salin there and creates Start Menu and Desktop shortcuts. The source project does not include a prebuilt EXE; the installer compiles Salin on your PC.
 4. The first launch offers a one-time Whisper Medium model download (about 1.53 GB). The file is SHA-256 verified before installation.
 5. VoiceID's player needs `libmpv-2.dll` (the same mpv library Itsurang Bakal uses). Salin looks for it in `SALIN_MPV_DLL`, beside `salin.exe`, in an `mpv` folder inside Salin's folder, and in `E:\dev\toolchains\Media\mpv`. The voiceprint model is downloaded from the VoiceID tab the first time.
-
-## Auto build (same as Bakal and Lalim)
-
-- `watch.bat`: start it and leave it minimized. It builds only when `target\.build_trigger` changes (an AI touches it when a task is done) or when GitHub Desktop pulls (`.git\ORIG_HEAD` changes). Every build is logged to `target\build.log`.
-- `build.bat`: one build now, the same way.
-- Before each build, `sync_version.ps1` sets the version in `Cargo.toml` to the branch's number (or a `vX.Y.Z` tag at HEAD); on `main` it leaves it alone. The app shows the version from `Cargo.toml`.
-- `salin.exe` is renamed to `salin.exe.old.<random>` only when Salin is running (so the build can write a new one). Every rename is undone if the build fails. Before and after each build, a missing `salin.exe` is restored from the newest saved copy, so a build never leaves you without one.
-- The build runs `Build-Salin.ps1` (Visual Studio tools, libclang, CUDA first, CPU fallback).
-- After a successful build, the Desktop and Start Menu `Salin` shortcuts are created if missing. They run `target\release\salin.exe`.
 
 ## Settings
 
