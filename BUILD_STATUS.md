@@ -1,3 +1,20 @@
+# Salin 1.0.21 — a Gemini key of any shape is accepted
+
+## What changed in 1.0.21 (Franz, 2026-12-09)
+
+Request: Set up Gemini would not accept the key Franz copied ("the same key I used before"); why it asked for set up again.
+
+- **Branch**: 1.0.21, made from main (1.0.20 plus a `/songs` line in .gitignore).
+- **Cause**: `gemini_key::from_clipboard` only allowed letters, digits, - and _ (keys "AIza…"). Google's newer keys start "AQ." and contain a dot, so Salin turned them away before asking Google. The key in Franz's GEMINI_API_KEY variable is such a key (53 characters); Google answered 200 for it.
+- **Fix** (`gemini_key.rs`): the shape of a key is no longer checked. Only what can never be a key is refused: nothing, text with spaces, a web address or other text with / : \ quotes < >, a length outside 20-300. Google's own check (the next step) decides whether the key works. New test for an "AQ." key.
+- **Why the setup came back**: not found. Nothing in Salin deletes the saved key except the Remove key button, and no script touches it. On 2026-12-09 Credential Manager held no "Salin/Gemini API key" entry. Most likely Gemini had been working from the GEMINI_API_KEY variable (a key that the old check could not save), and this Salin copy was started without that variable. Not proven.
+- **Version**: Cargo.toml 1.0.21.
+
+Validation (desktop, 2026-12-09):
+- `Build-Salin.ps1`: the code compiled (same 7 warnings as before); the final step failed because Salin was running and locked `target\release\salin.exe`. Salin was not closed, so the exe in target is still the 1.0.20 build.
+- `cargo test --release gemini_key` (with CMake on PATH): 3 passed, 0 failed.
+- **Not run**: the full test suite, the window on screen, a real paste of the key in Set up Gemini. Close Salin, run `Build-Salin.ps1`, then paste the key in Set up Gemini.
+
 # Salin 1.0.20 — one build script
 
 ## What changed in 1.0.20 (Franz, 2026-12-09)

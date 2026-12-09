@@ -94,14 +94,17 @@ pub fn remove() -> Result<(), String> {
     Ok(())
 }
 
-/// What was copied, as a key, or why it does not look like one. Google's
-/// keys are one word of letters, digits, - and _ (today "AIza" and 35 more).
+/// What was copied, as a key, or why it cannot be one. [Claude] 1.0.21
+/// (Franz): the shape of a key is not checked (Google's keys are "AIza…" and
+/// now "AQ.…" with a dot, and will change again); only what can never be a
+/// key is turned away: nothing, words with spaces, a web address, or a size
+/// no key has. Google's own check, made next, decides if the key works.
 pub fn from_clipboard(text: &str) -> Result<String, String> {
     let key = text.trim().trim_matches('"').trim();
     if key.is_empty() {
         return Err("Nothing is copied yet. On Google's page, click the copy button next to your key, then click this box again.".to_owned());
     }
-    if key.chars().any(char::is_whitespace) || !(20..=200).contains(&key.len()) || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+    if key.chars().any(char::is_whitespace) || !(20..=300).contains(&key.len()) || !key.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '/' | ':' | '\\' | '"' | '\'' | '<' | '>')) {
         return Err("What you copied doesn't look like a key. On Google's page, click the copy button next to your key, then click this box again.".to_owned());
     }
     Ok(key.to_owned())
@@ -272,6 +275,16 @@ mod tests {
         assert!(from_clipboard("Create API key").is_err(), "words with spaces are not a key");
         assert!(from_clipboard("short").is_err());
         assert!(from_clipboard("https://aistudio.google.com/apikey").is_err());
+    }
+
+    #[test]
+    fn a_key_in_the_newer_format_with_a_dot_is_accepted() {
+        // Built from pieces so that no whole key-like text sits in the source (GitHub's secret scan flags it).
+        let key = format!("{}.{}", "AQ", "a1_-".repeat(12));
+        assert_eq!(from_clipboard(&key).unwrap(), key);
+        assert_eq!(from_clipboard(&format!(" {key}\r\n")).unwrap(), key);
+        assert_eq!(from_clipboard(&format!("\"{key}\"")).unwrap(), key);
+        assert!(from_clipboard("AQ.abc def ghijklmnopqrstuvwxyz0123").is_err(), "a space is never in a key");
     }
 
     #[test]
