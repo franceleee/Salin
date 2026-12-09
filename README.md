@@ -1,8 +1,15 @@
-# Salin 1.0.18
+# Salin 1.0.19
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.19: songs in other languages, and only the settings that apply
+
+- **Language checked far more often**: Automatic re-checks the language on every finished line with an NVIDIA card, every 5 s without (it was every 30 s, so a wrong "English" guess stopped translation for half a minute). Always English re-checks too (it kept its first guess all session).
+- **Salin says what it is doing**: under Start and under Detected language: listening, hearing speech, writing the line, "Sound is playing, but no speech is heard. For a song, set Song lyrics to On", a song. The language line says how long ago it was checked.
+- **Song lyrics switch in Simple mode** (under Translate). A new language mode or language applies at once while Salin runs.
+- **Only what applies is shown**: Whisper's model, language mode, song lyrics and speaker names are hidden with Gemini; the Voice is hidden with Whisper and its details while it is off; Set up Gemini is hidden once a key is saved or Whisper is picked; Install model goes once installed; the overlay's settings are hidden while the overlay is off, and a colour while its box, outline or shadow is off.
 
 ## 1.0.18: the voice finishes every sentence
 

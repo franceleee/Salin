@@ -97,8 +97,14 @@ const GOOD: Color32 = Color32::from_rgb(145, 190, 150);
 impl SalinApp {
     /// Under Engine: where the Gemini key comes from, and the buttons to set
     /// it up, change it or remove it.
-    pub(in crate::app) fn gemini_key_row(&mut self, ui: &mut egui::Ui) {
-        match gemini_key::source() {
+    /// [Claude] 1.0.19 (Franz): `manage`: the full app, where a set-up key can
+    /// be changed or removed. Once there is a key, Simple mode shows nothing.
+    pub(in crate::app) fn gemini_key_row(&mut self, ui: &mut egui::Ui, manage: bool) {
+        let source = gemini_key::source();
+        if !manage && !matches!(source, gemini_key::Source::None) {
+            return;
+        }
+        match source {
             gemini_key::Source::Saved => {
                 let shown = gemini_key::saved().map(|k| gemini_key::masked(&k)).unwrap_or_default();
                 ui.label(RichText::new(format!("Gemini key: saved on this PC ({shown}).")).size(10.0).color(theme::muted()))
@@ -118,7 +124,7 @@ impl SalinApp {
             gemini_key::Source::Variable => {
                 ui.label(RichText::new(format!("Gemini key: from the {} variable.", gemini::KEY_VARIABLE)).size(10.0).color(theme::muted()))
                     .on_hover_text("A key saved with Set up Gemini would be used instead of the variable.");
-                if ui.button("Set up Gemini…").on_hover_text("Saves a key in Salin instead, step by step.").clicked() {
+                if ui.button("Change key…").on_hover_text("Saves a key in Salin instead, step by step.").clicked() {
                     self.gemini_setup = Some(gemini_setup::GeminiSetup::new(false));
                 }
             }

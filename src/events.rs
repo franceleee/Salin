@@ -63,6 +63,25 @@ pub enum MusicSwitch {
     Auto,
 }
 
+/// [Claude] 1.0.19 (Franz): what Whisper is doing right now, so a quiet
+/// screen is never a mystery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    /// The PC is playing nothing.
+    Quiet,
+    /// Sound is playing and Salin is waiting for words.
+    Listening,
+    /// Sound has been playing for a while with no speech found in it.
+    NoSpeech,
+    Speech,
+    /// Whisper is working on a line.
+    Writing,
+    /// The last line had no words Salin could make out.
+    NoWords,
+    /// Song lyrics: waiting for the next sung line.
+    Song,
+}
+
 #[derive(Clone, Debug)]
 pub struct TranscriptEntry {
     pub start: Duration,
@@ -104,4 +123,5 @@ pub enum UiEvent {
     /// [Claude] 1.0.6: Music mode is on or off; the song heard now and
     /// whether it came from the library.
     Music { active: bool, song: Option<String>, known: bool },
+    Activity(Activity),
 }

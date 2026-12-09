@@ -1,7 +1,7 @@
 use crate::audio;
 use crate::controls;
 use crate::engine;
-use crate::events::{self, EngineChoice, MusicSwitch, TranscriptEntry, TranslationMode, UiEvent};
+use crate::events::{self, Activity, EngineChoice, MusicSwitch, TranscriptEntry, TranslationMode, UiEvent};
 use crate::gemini;
 use crate::race;
 use crate::guide;
@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 mod gemini_setup;
 mod simple;
 
-const DETECTION_LABEL: &str = "Detected from the speech; re-checked every 30 s";
+const DETECTION_LABEL: &str = if cfg!(feature = "cuda") { "Checked on every line" } else { "Checked again every 5 s" };
 
 /// [Claude] 1.0.3: the narrowest a column of settings gets; wider panels
 /// put the sections side by side.
@@ -59,6 +59,11 @@ pub struct SalinApp {
     detected_language: String,
     detected_code: String,
     detected_confidence: f32,
+    /// [Claude] 1.0.19: when the language was last checked, what Whisper is
+    /// doing, and the language choice the running engine reads.
+    detected_at: Option<Instant>,
+    activity: Option<Activity>,
+    language_choice: engine::LanguageChoice,
     audio_level: f32,
     backend: String,
     starting: bool,
@@ -239,6 +244,9 @@ impl SalinApp {
             detected_language: "Not detected".to_owned(),
             detected_code: String::new(),
             detected_confidence: 0.0,
+            detected_at: None,
+            activity: None,
+            language_choice: Arc::new(Mutex::new((TranslationMode::AutoNonEnglish, String::new()))),
             audio_level: 0.0,
             backend: "Not loaded".to_owned(),
             starting: false,
@@ -383,7 +391,9 @@ impl SalinApp {
                     self.detected_code = code;
                     self.detected_language = name;
                     self.detected_confidence = confidence;
+                    self.detected_at = Some(Instant::now());
                 }
+                UiEvent::Activity(activity) => self.activity = Some(activity),
                 UiEvent::Transcript(entry) => {
                     self.partial.clear();
                     let (text, color) = voiceid::shown_line(&entry.text, entry.speaker.as_ref(), &self.voice_settings);
@@ -432,6 +442,8 @@ impl SalinApp {
                 UiEvent::Music { active, song, known } => self.music_now = active.then_some((song, known)),
                 UiEvent::SessionStopped => {
                     self.music_now = None;
+                    self.activity = None;
+                    self.detected_at = None;
                     self.speech_live = None;
                     self.running = false;
                     self.starting = false;
@@ -533,6 +545,8 @@ impl SalinApp {
         };
         self.detected_code = if self.mode == TranslationMode::Manual { self.manual_language.clone() } else { String::new() };
         self.detected_confidence = 0.0;
+        self.detected_at = None;
+        self.activity = None;
         self.starting = true;
         self.status = format!("Loading {}", self.whisper_model.name());
         let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<f32>>(600);
@@ -615,8 +629,8 @@ impl SalinApp {
             name: self.whisper_model.name(),
             vad_path: self.model_dir.join(model::VAD.file),
         };
-        let mode = self.mode;
-        let manual = self.manual_language.clone();
+        self.language_choice = Arc::new(Mutex::new((self.mode, self.manual_language.clone())));
+        let choice = self.language_choice.clone();
         let thread_stop = stop.clone();
         // [Claude] 1.0.6: Music mode writes lyrics with Large-v3 when it is installed.
         let music_setup = engine::MusicSetup {
@@ -636,8 +650,7 @@ impl SalinApp {
             .spawn(move || {
                 if let Err(error) = engine::run_translation_worker(
                     engine_model,
-                    mode,
-                    manual,
+                    choice,
                     audio_rx,
                     events.clone(),
                     thread_stop.clone(),
@@ -658,6 +671,79 @@ impl SalinApp {
                 self.last_error = Some(format!("Could not start the translation worker: {error}"));
                 self.status = "Could not start translation".to_owned();
             }
+        }
+    }
+
+    /// [Claude] 1.0.19 (Franz): what the engine in use has, so settings that
+    /// don't apply are hidden. Race uses both.
+    fn uses_whisper(&self) -> bool {
+        self.active_engine() != EngineChoice::Gemini
+    }
+
+    fn uses_gemini(&self) -> bool {
+        self.active_engine() != EngineChoice::Whisper
+    }
+
+    /// The Gemini key row: while Gemini is in use, or on a PC without an
+    /// NVIDIA card where Automatic would use it once there is a key.
+    fn offers_gemini_key(&self) -> bool {
+        self.uses_gemini() || (self.engine != EngineChoice::Whisper && !cfg!(feature = "cuda"))
+    }
+
+    /// The running engine follows the language picked now.
+    fn sync_language_choice(&mut self) {
+        if let Ok(mut choice) = self.language_choice.lock() {
+            if choice.0 != self.mode || choice.1 != self.manual_language {
+                *choice = (self.mode, self.manual_language.clone());
+                self.detected_at = None;
+                self.detected_code.clear();
+                self.detected_language = "Listening for speech".to_owned();
+            }
+        }
+    }
+
+    /// The language line: the picked one, or the last one heard and how long ago.
+    fn heard_text(&self) -> String {
+        if self.uses_whisper() && self.mode == TranslationMode::Manual {
+            let name = self.languages.iter().find(|(code, _)| code == &self.manual_language).map(|(_, name)| name.as_str()).unwrap_or("Unknown");
+            return format!("{name} ({}), picked by you", self.manual_language);
+        }
+        if self.detected_code.is_empty() {
+            return if self.running { self.detected_language.clone() } else { "Not detected yet".to_owned() };
+        }
+        let heard = format!("{} ({})", title_case(&self.detected_language), self.detected_code);
+        match self.detected_at {
+            Some(at) if self.uses_whisper() => format!("{heard}, checked {} s ago", at.elapsed().as_secs()),
+            _ => heard,
+        }
+    }
+
+    /// What Salin is doing right now (Whisper, while running).
+    fn activity_text(&self) -> Option<&'static str> {
+        if !self.running {
+            return None;
+        }
+        Some(match self.activity? {
+            Activity::Quiet => "No sound is playing on this PC.",
+            Activity::Listening => "Listening…",
+            Activity::NoSpeech if self.music_switch == MusicSwitch::Off => "Sound is playing, but no speech is heard. For a song, set Song lyrics to On.",
+            Activity::NoSpeech => "Sound is playing, but no speech is heard.",
+            Activity::Speech => "Hearing speech…",
+            Activity::Writing => "Writing the line…",
+            Activity::NoWords => "No words could be made out in the last line.",
+            Activity::Song => "Song: waiting for the next sung line…",
+        })
+    }
+
+    /// [Claude] 1.0.6 / 1.0.19: the Song lyrics dropdown (full app and Simple mode).
+    fn music_row(&mut self, ui: &mut egui::Ui, id: &str) {
+        let choices = vec![
+            (MusicSwitch::Off, "Off".to_owned()),
+            (MusicSwitch::On, "On".to_owned()),
+            (MusicSwitch::Auto, "Auto".to_owned()),
+        ];
+        if controls::dropdown_row(ui, id, "Song lyrics", "On: write out the lyrics of songs. Auto: switch on by itself while a song plays. Off: speech only (music is ignored).", &mut self.music_switch, &choices) {
+            self.music_flag.store(music::switch_value(self.music_switch), Ordering::Relaxed);
         }
     }
 
@@ -1154,7 +1240,7 @@ impl SalinApp {
         let library = self.songs.library.clone();
         let (mode, manual) = (self.mode, self.manual_language.clone());
         move |samples| {
-            let chosen = chosen.ok_or_else(|| "Install the speech model first (Live > Engine).".to_owned())?;
+            let chosen = chosen.ok_or_else(|| "Install the speech model first: pick Whisper under Live > Engine, then Download model.".to_owned())?;
             Ok(lyrics::Job {
                 samples,
                 library: library.clone(),
@@ -1191,10 +1277,18 @@ impl SalinApp {
 
     /// [Claude] 1.0.3: its sections sit side by side when the panel is wide.
     fn translate_tab(&mut self, ui: &mut egui::Ui) {
-        if !self.model_ready {
+        let whisper = self.uses_whisper();
+        if whisper && !self.model_ready {
             self.model_download_block(ui);
         }
-        controls::flow_sections(ui, "salin_translate", 6, SECTION_WIDTH, |ui, i| match i {
+        // [Claude] 1.0.19 (Franz): only the sections the engine in use has.
+        // Language mode, song lyrics and speaker names are Whisper's; the
+        // voice is Gemini's.
+        let mut sections = if whisper { vec![0, 1, 2, 3, 4] } else { vec![1, 4] };
+        if self.active_engine() == EngineChoice::Gemini {
+            sections.push(5);
+        }
+        controls::flow_sections(ui, "salin_translate", sections.len(), SECTION_WIDTH, |ui, i| match sections[i] {
             4 => self.engine_section(ui),
             5 => self.voice_section(ui),
             0 => {
@@ -1218,25 +1312,20 @@ impl SalinApp {
             }
             1 => {
                 controls::section_title(ui, "Detected language");
-                ui.label(RichText::new(if self.detected_code.is_empty() {
-                    self.detected_language.clone()
-                } else {
-                    format!("{} ({})", title_case(&self.detected_language), self.detected_code)
-                }).strong());
-                if self.mode != TranslationMode::Manual {
+                ui.label(RichText::new(self.heard_text()).strong());
+                if let Some(activity) = self.activity_text() {
+                    ui.label(RichText::new(activity).size(11.0).color(theme::accent()));
+                }
+                if whisper && self.mode != TranslationMode::Manual {
                     ui.label(RichText::new(DETECTION_LABEL).size(10.0).color(theme::muted()));
                 }
             }
             2 => {
                 // [Claude] 1.0.6: song lyrics.
                 controls::section_title(ui, "Music");
-                let choices = vec![
-                    (MusicSwitch::Off, "Off".to_owned()),
-                    (MusicSwitch::On, "On".to_owned()),
-                    (MusicSwitch::Auto, "Auto".to_owned()),
-                ];
-                if controls::dropdown_row(ui, "salin_music", "Song lyrics", "On: write out the lyrics of songs. Auto: switch on by itself while a song plays. Off: speech only (music is ignored).", &mut self.music_switch, &choices) {
-                    self.music_flag.store(music::switch_value(self.music_switch), Ordering::Relaxed);
+                self.music_row(ui, "salin_music");
+                if self.music_switch == MusicSwitch::Off {
+                    return;
                 }
                 let large = model::WhisperModel::LargeV3;
                 let writer = if large.is_ready(&self.model_dir) { large.name() } else { self.whisper_model.name() };
@@ -1251,6 +1340,9 @@ impl SalinApp {
             _ => {
                 controls::section_title(ui, "Speaker names (VoiceID)");
                 ui.checkbox(&mut self.voice_settings.enabled, "Name who is speaking").on_hover_text("Adds the VoiceID name to each line. Set people up in Media > People.");
+                if !self.voice_settings.enabled {
+                    return;
+                }
                 let mut collections: Vec<(Option<u64>, String)> = vec![(None, "All VoiceIDs".to_owned())];
                 collections.extend(self.voice_store.collections.iter().map(|c| (Some(c.id), c.name.clone())));
                 controls::dropdown_row(ui, "salin_translate_collection", "Use", "Only these people are matched. Pick the group you are watching.", &mut self.voice_settings.collection, &collections);
@@ -1275,13 +1367,17 @@ impl SalinApp {
         };
         let before = s.clone();
         let d = OverlaySettings::default();
-        controls::flow_sections(ui, "salin_overlay", 5, SECTION_WIDTH, |ui, i| {
+        // [Claude] 1.0.19 (Franz): the overlay's settings only while it is on
+        // (Keep for also times the captions' one line).
+        let sections: Vec<usize> = if s.enabled { (0..5).collect() } else if s.live_only { vec![0, 4] } else { vec![0] };
+        controls::flow_sections(ui, "salin_overlay", sections.len(), SECTION_WIDTH, |ui, i| {
+            let i = sections[i];
             if i == 0 {
                 controls::section_title(ui, "Overlay");
                 ui.checkbox(&mut s.enabled, "Show subtitles over other windows");
                 // [Claude] 1.0.14 (Franz): for the overlay and the captions alike.
                 ui.checkbox(&mut s.live_only, "Show only the line being spoken").on_hover_text("Only the sentence being spoken shows, here and in the overlay. When it ends it stays until the next one starts (or for Keep for). Every line is still kept for Copy, TXT and SRT.");
-                ui.add_enabled_ui(s.enabled, |ui| {
+                if s.enabled {
                     ui.checkbox(&mut s.locked, "Lock position (clicks pass through)");
                     // [Claude] 1.0.12 (Franz): the controls stay out of sight until hovered.
                     ui.checkbox(&mut s.hide_controls, "Hide the controls until I hover")
@@ -1289,17 +1385,18 @@ impl SalinApp {
                     // [Claude] 1.0.13 (Franz): a box that stays one size.
                     ui.checkbox(&mut s.fixed_size, "Keep the box the same size")
                         .on_hover_text("The overlay stays the size you gave it instead of growing for long lines; the oldest line goes first when they don't fit. With a background, the box fills the whole overlay, with or without text.");
-                    ui.add_enabled(!s.live_only, egui::Checkbox::new(&mut s.show_live_line, "Show the line being spoken"))
-                        .on_disabled_hover_text("Always on while Show only the line being spoken is on.");
+                    if !s.live_only {
+                        ui.checkbox(&mut s.show_live_line, "Show the line being spoken");
+                    }
                     ui.label(RichText::new("Unlocked: drag the bar along its top to move it (double-click it to put the overlay back at the bottom centre), drag any edge or corner to resize it. The bar's buttons: A− and A+ change the text size, the lock locks it, × hides it. Locked, every click passes through; hover over the overlay and click its lock to unlock it. The text keeps its size; the overlay grows when it needs more room.").size(10.0).color(theme::muted()));
                     controls::slider_percent(ui, &mut s.opacity, "Opacity", "Fades the whole overlay.", d.opacity);
                     if s.opacity < 0.05 {
                         s.opacity = 0.05;
                     }
-                });
+                }
                 return;
             }
-            ui.add_enabled_ui(s.enabled, |ui| match i {
+            match i {
                 1 => {
                     controls::section_title(ui, "Text");
                     let mut fonts: Vec<(String, String)> = families.iter().map(|f| (f.clone(), f.clone())).collect();
@@ -1325,24 +1422,34 @@ impl SalinApp {
                         (BackgroundStyle::None, "None".to_owned()),
                     ];
                     controls::dropdown_row(ui, "salin_background", "Style", "A box behind each line, one behind all lines, or none.", &mut s.background, &styles);
-                    controls::color_row(ui, "Colour", "Background colour.", &mut s.background_color, d.background_color);
-                    controls::slider_percent(ui, &mut s.background_alpha, "Opacity", "0 % is a fully see-through background.", d.background_alpha);
+                    if s.background != BackgroundStyle::None {
+                        controls::color_row(ui, "Colour", "Background colour.", &mut s.background_color, d.background_color);
+                        controls::slider_percent(ui, &mut s.background_alpha, "Opacity", "0 % is a fully see-through background.", d.background_alpha);
+                    }
                 }
                 3 => {
                     controls::section_title(ui, "Outline and shadow");
                     controls::slider_f32(ui, &mut s.outline_width, 0.0..=8.0, 0.5, "Outline", " px", "Thickness of the edge around the letters; 0 turns it off.", d.outline_width);
-                    controls::color_row(ui, "Outline colour", "Colour of the edge around the letters.", &mut s.outline_color, d.outline_color);
-                    controls::slider_percent(ui, &mut s.outline_alpha, "Outline opacity", "", d.outline_alpha);
-                    controls::color_row(ui, "Shadow colour", "Colour of the drop shadow.", &mut s.shadow_color, d.shadow_color);
+                    if s.outline_width > 0.0 {
+                        controls::color_row(ui, "Outline colour", "Colour of the edge around the letters.", &mut s.outline_color, d.outline_color);
+                        controls::slider_percent(ui, &mut s.outline_alpha, "Outline opacity", "", d.outline_alpha);
+                    }
                     controls::slider_percent(ui, &mut s.shadow_alpha, "Shadow", "Drop shadow opacity; 0 % turns it off.", d.shadow_alpha);
+                    if s.shadow_alpha > 0.0 {
+                        controls::color_row(ui, "Shadow colour", "Colour of the drop shadow.", &mut s.shadow_color, d.shadow_color);
+                    }
                 }
                 _ => {
                     controls::section_title(ui, "Lines");
-                    controls::slider_u32(ui, &mut s.max_lines, 1..=6, 1, "Lines", "", "How many finished lines are shown.", d.max_lines);
+                    if !s.live_only {
+                        controls::slider_u32(ui, &mut s.max_lines, 1..=6, 1, "Lines", "", "How many finished lines are shown.", d.max_lines);
+                    }
                     controls::slider_f32(ui, &mut s.hold_seconds, 2.0..=20.0, 1.0, "Keep for", " s", "How long a line stays on screen.", d.hold_seconds);
-                    controls::slider_f32(ui, &mut s.line_spacing, 0.0..=30.0, 1.0, "Line gap", " px", "Space between lines.", d.line_spacing);
+                    if !s.live_only {
+                        controls::slider_f32(ui, &mut s.line_spacing, 0.0..=30.0, 1.0, "Line gap", " px", "Space between lines.", d.line_spacing);
+                    }
                 }
-            });
+            }
         });
 
         if s != before {
@@ -1396,7 +1503,15 @@ impl SalinApp {
         controls::section_title(ui, "Engine");
         self.engine_picker(ui, "salin_engine", self.developer_mode);
         // [Claude] 1.0.13 (Franz): the key is set up from here, step by step.
-        self.gemini_key_row(ui);
+        if self.offers_gemini_key() {
+            self.gemini_key_row(ui, true);
+        }
+        if !self.uses_whisper() {
+            if self.running || self.starting {
+                ui.label(RichText::new("A new engine is used the next time you press Start.").size(10.0).color(theme::muted()));
+            }
+            return;
+        }
         // [Claude] 1.0.5: the model list.
         let mut choice = self.whisper_model;
         let choices: Vec<(model::WhisperModel, String)> = model::WhisperModel::ALL.iter().map(|m| (*m, m.choice_label())).collect();
@@ -1419,6 +1534,9 @@ impl SalinApp {
     fn voice_section(&mut self, ui: &mut egui::Ui) {
         controls::section_title(ui, "Voice");
         self.voice_switch(ui);
+        if !self.speech.enabled {
+            return;
+        }
         let voices: Vec<(String, String)> = speech::VOICES.iter().map(|(name, label)| (name.to_string(), label.to_string())).collect();
         controls::dropdown_row(ui, "salin_voice_name", "Voice", "Which of Google's voices speaks. Like the speaker: Gemini copies each speaker's own voice (it can drift after long pauses). A named voice is the same for everyone.", &mut self.speech.voice, &voices);
         if self.output_devices.is_none() {
@@ -1456,18 +1574,8 @@ impl SalinApp {
     /// [Claude] 1.0.17: the Speak the translation switch (full app and Simple mode).
     pub(in crate::app) fn voice_switch(&mut self, ui: &mut egui::Ui) {
         ui.checkbox(&mut self.speech.enabled, "Speak the translation").on_hover_text("Gemini reads the English translation aloud in a Google voice, about a second behind the speaker. Needs the Gemini engine.");
-        let gemini = self.active_engine() == EngineChoice::Gemini;
-        let note = if !self.speech.enabled {
-            None
-        } else if !gemini {
-            Some("The voice needs the Gemini engine (Engine). Whisper writes subtitles only.")
-        } else if (self.running || self.starting) && self.speech_live.is_none() {
-            Some("The voice starts at the next Start.")
-        } else {
-            None
-        };
-        if let Some(note) = note {
-            ui.label(RichText::new(note).size(10.0).color(Color32::from_rgb(230, 170, 60)));
+        if self.speech.enabled && (self.running || self.starting) && self.speech_live.is_none() {
+            ui.label(RichText::new("The voice starts at the next Start.").size(10.0).color(Color32::from_rgb(230, 170, 60)));
         }
         if let Some(live) = &self.speech_live {
             if !live.allowed.load(Ordering::Relaxed) {
@@ -1497,7 +1605,9 @@ impl SalinApp {
                 row(ui, "Source", "All PC sound (system output)");
                 let backend = if self.running || self.starting { self.backend.clone() } else { "Auto".to_owned() };
                 row(ui, "Device", &backend);
-                row(ui, "Whisper model", if self.model_ready { "Installed" } else { "Not installed" });
+                if self.uses_whisper() {
+                    row(ui, "Whisper model", if self.model_ready { "Installed" } else { "Not installed" });
+                }
                 // [Claude] 1.0.13: the folder picked in Simple mode's Install model.
                 ui.horizontal(|ui| {
                     ui.label("Models folder");
@@ -1549,7 +1659,7 @@ impl SalinApp {
                 if ui.button("Back to Simple mode").on_hover_text("Shows the one simple page again: Start, the captions, the overlay and Translate. Salin opens on it until you press Open the full app.").clicked() {
                     self.full_app = false;
                 }
-                ui.label(RichText::new("One page with only what live subtitles need. Simple mode always uses Whisper.").size(10.0).color(theme::muted()));
+                ui.label(RichText::new("One page with only what live subtitles need.").size(10.0).color(theme::muted()));
             }
             _ => self.race_section(ui),
         });
@@ -1762,6 +1872,7 @@ impl eframe::App for SalinApp {
             debug_line(&format!("autostart: status {:?}, error {:?}", self.status, self.last_error));
         }
         self.poll_events();
+        self.sync_language_choice();
         // [Claude] 1.0.17: the Voice switch and Volume reach the player at once.
         if let Some(live) = &self.speech_live {
             live.set(self.speech.enabled, self.speech.volume);
@@ -1945,6 +2056,38 @@ mod tests {
                 }
             }
         }
+        // [Claude] 1.0.19: each engine's own set of settings, the overlay off
+        // with only the spoken line, and the switches that reveal more.
+        app.tab = MainTab::Live;
+        app.music_switch = MusicSwitch::On;
+        app.speech.enabled = true;
+        for engine in [EngineChoice::Whisper, EngineChoice::Gemini, EngineChoice::Race] {
+            app.engine = engine;
+            assert_eq!(app.uses_whisper(), engine != EngineChoice::Gemini);
+            assert_eq!(app.uses_gemini(), engine != EngineChoice::Whisper);
+            assert_eq!(app.offers_gemini_key(), engine != EngineChoice::Whisper, "no Gemini key row with Whisper picked");
+            for (enabled, live_only) in [(true, false), (false, true), (false, false)] {
+                if let Ok(mut overlay) = app.overlay.lock() {
+                    overlay.settings.enabled = enabled;
+                    overlay.settings.live_only = live_only;
+                }
+                for _ in 0..2 {
+                    time += 0.05;
+                    let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1280.0, 800.0))), time: Some(time), ..Default::default() };
+                    let _ = ctx.run(input, |ctx| {
+                        app.show_main(ctx);
+                    });
+                }
+            }
+        }
+        // The running engine follows a language picked while it runs.
+        app.mode = TranslationMode::Manual;
+        app.manual_language = "ja".to_owned();
+        app.sync_language_choice();
+        assert_eq!(*app.language_choice.lock().unwrap(), (TranslationMode::Manual, "ja".to_owned()));
+        app.engine = EngineChoice::Whisper;
+        assert!(app.heard_text().contains("picked by you"));
+
         // Race is only offered in developer mode; a saved Race outside it runs Automatic.
         app.developer_mode = false;
         app.engine = EngineChoice::Race;

@@ -1,3 +1,23 @@
+# Salin 1.0.19 — songs in other languages, status line, only what applies
+
+## What changed in 1.0.19 (Franz, 2026-12-08)
+
+Request: the language shown for a song only said English, refreshed every 30 s, "nothing seems to happen"; make language manual or detect it much sooner; the goal is auto-translating songs from one language to English. Also: hide settings that don't apply to the current set up (the voice when Whisper is chosen, Set up Gemini once Google is set up, etc.).
+
+- **Branch**: 1.0.19, made from 1.0.18 (it contained all of main).
+- **Language** (`engine.rs`): `LANGUAGE_REFRESH` 30 s -> 0 (every finished line) in a CUDA build, 5 s on the processor (a check is an extra Whisper pass). Always English now re-checks too: it passed its first guess back as the language, so it never changed. The live line only needs a language to exist (it was blocked whenever a re-check was due). The language mode and language are one shared `LanguageChoice` that the window updates, so a change applies while running (`run_translation_worker` takes it instead of `mode` + `manual_language`).
+- **Status** (`events::Activity`, `UiEvent::Activity`): Quiet, Listening, NoSpeech (sound with no speech for 6 s), Speech, Writing, NoWords, Song. Shown under Start (Simple) and under Detected language, with how long ago the language was checked. The NoSpeech text points at Song lyrics when it is Off (the default, and not in Simple mode before now).
+- **Simple mode**: Song lyrics under Translate; the language mode/spoken language/Song lyrics only with Whisper.
+- **Hidden, not greyed** (`app.rs`, `simple.rs`, `gemini_setup.rs`): `uses_whisper`/`uses_gemini`/`offers_gemini_key`. Gemini: no model list or download, language mode, Song lyrics, Speaker names. Whisper: no Voice. Voice details only while Speak the translation is on. Gemini key row only for Gemini or Automatic on a PC without NVIDIA; in Simple mode gone once a key exists; full app keeps Change/Remove key (the env-variable case says Change key…). Simple Install model only until installed. Overlay: only the first section while off (plus Lines > Keep for when only the spoken line is shown), colours only with their box/outline/shadow on, Lines/Line gap/Show the line being spoken not with Show only the line being spoken. Also fixed the stale line "Simple mode always uses Whisper".
+- **Docs**: GUIDE.md, README 1.0.19. **Version**: Cargo.toml 1.0.19.
+
+Validation (laptop, 2026-12-08, CPU build):
+- `Build-Salin.ps1` (full release): built; the same 7 warnings as before (older code). Needed LIBCLANG_PATH=E:\dev\toolchains\tmp\libclang\libclang-18.1.1.data\platlib\clang\native (this shell had none).
+- `cargo test --release`: 115 passed, 0 failed, 14 ignored. New: activity text rules, the language is not kept 30 s, the engines' settings and the overlay states draw headless, a language picked while running reaches the engine.
+- Real engine (Whisper Medium, CPU) on the English test song: the status events came as expected (Listening, Speech, Writing, Quiet); the language was checked on each line, every ~5 s. `music_mode_live_twice` writes the first play the same as on 1.0.18; its last check ("the second play shows saved lines") fails the same way on 1.0.18 on this CPU (lines too slow for its time limit), so that is not new.
+- Failures on the way: a compile error (an unbalanced brace), and one music test run that was slowed by a second copy I had started by mistake.
+- **Not tested**: a real non-English song (no non-English audio or voice on this PC), the window on screen (headless only), the NVIDIA build, Gemini. Check on the desktop: a Japanese/Spanish song with Song lyrics On, Automatic and then Manual.
+
 # Salin 1.0.18 — the voice finishes every sentence
 
 ## What changed in 1.0.18 (Franz, 2026-12-07)
