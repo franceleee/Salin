@@ -1,3 +1,14 @@
+# Salin 1.0.20 — one build script
+
+## What changed in 1.0.20 (Franz, 2026-12-09)
+
+Request: Salin builds the same way for everyone, with `Build-Salin.ps1` as its one build.
+
+- **Branch**: 1.0.20, made from 1.0.19 (main has 1.0.19 plus a `/songs` line in .gitignore).
+- **Build-Salin.ps1**: always the release build (`cargo build --release`, CUDA first, CPU fallback), as `Install-Salin.ps1` and Salin Setup expect. Its second, lighter build mode is gone, with its Cargo profile and the check for it in `installer/build.rs`.
+- Removed four scripts that only Franz's PC used; README and these notes no longer describe them.
+- No change to the app. **Version**: Cargo.toml 1.0.20.
+
 # Salin 1.0.19 — songs in other languages, status line, only what applies
 
 ## What changed in 1.0.19 (Franz, 2026-12-08)
@@ -45,7 +56,7 @@ Request: a panel for live translation with a real-time voice using Google's voic
 - **`gemini.rs`**: `run_gemini_worker` takes `Option<VoiceOut>` (voice name + sender); `setup_message` adds `generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName` for a named voice; `parse` reads `serverContent.modelTurn.parts[].inlineData` audio. Race and tests pass None (no voice).
 - **`audio.rs`**: `run_system_loopback(…, leave_out_salin)`: while the voice is on, capture uses Windows process loopback with Salin's own process tree excluded (`AudioClient::new_application_loopback_client(pid, false)`). If Windows refuses (older than Windows 10 2004), `allowed` is cleared (voice muted for the session), a warning says why, and the whole PC is captured as before. With the voice off nothing changes. Side effect while the voice is on: Salin's own Media player is not heard by the capture either (stated in the Guide).
 - **UI**: Live > Translation > **Voice** (`voice_section`: Speak the translation, Voice, Output + Refresh outputs, Volume, notes), and **Voice** in Simple mode (the switch only, `voice_switch`). The switch and Volume apply at once (`update` pushes them to `Live`); Voice and Output from the next Start. Notes for Whisper ("needs the Gemini engine") and for switching on mid-session ("starts at the next Start").
-- **Docs**: GUIDE.md (Simple mode list, new "Voice" under Engine, Privacy line), README 1.0.17. **Version**: Cargo.toml 1.0.17 (sync_version.ps1).
+- **Docs**: GUIDE.md (Simple mode list, new "Voice" under Engine, Privacy line), README 1.0.17. **Version**: Cargo.toml 1.0.17.
 - **Not confirmed**: one user report (Google AI forum, on the older 3.5 preview model) says a named voice was accepted but ignored. Google's current docs for gemini-4-live-translate say it works. Not tried here.
 
 Validation (laptop, 2026-12-07):
@@ -64,7 +75,7 @@ Request: dropdowns look neat, consistent and symmetrical and sit with their name
 - **Branch**: 1.0.16, made from 1.0.15 (it contained all of main).
 - **`controls::dropdown_row`** (`src/controls.rs`, new `dropdown_beside_name` and `dropdown_column_pad`): every dropdown of a section starts at the same x, one gap after the longest name there (a name takes at most 40 % of the row; a longer one is cut with "…" and its full name is in the tooltip); the dropdown is as wide as its longest choice (min 70, the number box width; it is cut with "…" if room is short); only when it would end within one number box of the right edge does it stretch to that edge, otherwise it keeps its own width. The column is measured one frame late. Sliders, number boxes and reset buttons are unchanged. Used by every dropdown row (Live, Settings, Simple mode, Media > Speakers, VoiceID).
 - Checked and left alone: the right_to_left layouts in `app.rs` hold only text labels and buttons, no dropdowns. The VoiceID "Add the marked part to" picker (`voiceid_page.rs`) is a lone selector already next to its name at a fixed width.
-- **Version**: Cargo.toml 1.0.16 (sync_version.ps1).
+- **Version**: Cargo.toml 1.0.16.
 
 Validation (laptop, 2026-12-06): `cargo test --release`: 102 passed, 0 failed, 13 ignored. Not tested: the dropdowns on screen (headless only, nothing opened on screen).
 
@@ -79,7 +90,7 @@ Requests: the Google step of Set up Gemini says "log in to an existing account o
 - **Set up Gemini** (`gemini_setup.rs`, `gemini_key.rs`): step 1 "Your Google account": what Gemini is, one plain sentence that it runs in Google's cloud and the sound is sent to Google (no longer amber), then "Do you have a Google account?" with **Log in to my Google account** (`LOGIN_PAGE`: accounts.google.com/ServiceLogin?continue=aistudio.google.com/apikey) and **Create a Google account** (`ACCOUNT_PAGE`: accounts.google.com/signup?continue=…apikey). Either opens the browser and moves to step 2, which has **Open the key page again**.
 - **One notice**: the amber "Cloud: while it runs…" line under Engine and the "Cloud engine in use / Local processing" line under App > Tray are removed.
 - **Simple mode** (`simple.rs`): an **Engine** part first (`engine_picker`, shared with the full app: Automatic, Whisper, Gemini, the Automatic note) and `gemini_key_row`. `active_engine` no longer forces Whisper in Simple mode; Race runs Automatic there. Install model comes first only when Whisper is the engine and its model is missing; with Gemini it says it is only needed for Whisper. The Full app note no longer lists Gemini.
-- **Version**: Cargo.toml 1.0.15 (sync_version.ps1).
+- **Version**: Cargo.toml 1.0.15.
 
 Validation (laptop, 2026-12-06):
 - `cargo test --release`: 102 passed, 0 failed, 13 ignored. New: icon::window_icon_is_salins_and_loads, icon::tray_icon_is_grey_when_off_and_coloured_when_on (16–64 px: corners clear, a solid bar, coloured when on, all grey when off); tray::icon_changes_with_live; Simple mode drawn headless with each engine (Automatic, Whisper, Gemini, Race) in both layouts, overlay on and off, at 1280×800 and 760×480; Simple mode runs the engine picked, Gemini starts without the Whisper model, no race in Simple mode. Three earlier test runs failed (a missing `use`; the 16 px tray icon was at most 69% solid) before Franz picked solid bars.
@@ -124,7 +135,7 @@ Requests:
 - **Set up Gemini** (`src/app/gemini_setup.rs`): four steps (What Gemini is, Get your key, Paste your key, Check the key). Opens when Gemini is picked without a key, from **Set up Gemini…** under Engine, or on Start with Gemini and no key. A click on the empty box reads the clipboard (arboard). **Done** picks Gemini when the setup was opened by picking it. If saving fails, the key is used for this session only and the popup says so.
 - **Overlay** (`overlay.rs`): `fixed_size`: the window is always the user's rectangle (no `grown_rect`); with a background (per line or one box) one box fills the whole window, text or not. Checkbox in Live > Subtitle overlay and in Simple mode.
 - **Tooltips**: every Simple mode part, the top bar, and `controls::dropdown_row`'s dropdown itself (it was only on the label).
-- **Version**: Cargo.toml 1.0.13 (sync_version.ps1).
+- **Version**: Cargo.toml 1.0.13.
 
 Validation (laptop, 2026-12-05):
 - `cargo test --release`: 99 passed, 0 failed, 13 ignored. New: Simple mode with the overlay on and off in both layouts, both Install model steps and every Set up Gemini step drawn headless at 1280×800 and 760×480 (nothing wider than the window); Simple mode runs Whisper; settings keep `full_app`, `model_folder` and `fixed_size`; older files open Simple mode with the default folder; the model folder check (no path, no drive, made, test file removed, not enough room); key shape and masking.
@@ -165,7 +176,7 @@ Requests:
 
 ## Verification (laptop, 2026-12-05, CPU build, no CUDA)
 
-- `Build-Salin.ps1 -Quick` and the full `Build-Salin.ps1` build 1.0.12 (LIBCLANG_PATH set as in earlier notes).
+- `Build-Salin.ps1` builds 1.0.12 (LIBCLANG_PATH set as in earlier notes).
 - `cargo test --release`: 95 passed, 0 failed, 13 ignored.
   - New tests: `wide_layout_and_divider_limits`, `divider_drags_and_resets` (drag by 120 px, then a double-click puts it back) and `overlay_zones` (buttons, edges, corners, bar, locked, 200 %).
   - Extended tests: `every_page_draws_headless` (now in Wide and Narrow, overlay on and off), `page_tabs_draw_headless` (Media in Wide where it fits) and the old-settings tests.
@@ -176,7 +187,7 @@ Requests:
   - Media in Wide: player left, Speakers right.
 - **Not tested by hand** (it needs the mouse on Franz's screen): hovering over the real overlay window, the fade, clicking its buttons, resizing by its edges, the double-click reset, and dragging the divider with the mouse (the drag and the double-click are covered by the headless test).
 
-# Salin 1.0.11 — one page at a time, Gemini built in, quick rebuilds
+# Salin 1.0.11 — one page at a time, Gemini built in
 
 ## What changed in 1.0.11 (Franz, 2026-12-05)
 
@@ -184,7 +195,6 @@ Requests:
 - "Redo the app so it's just one panel … the tab stays … narrow it down to 2 or 3."
 - "Three tabs but only one panel presentation at all times."
 - "Make the gemini branch the main branch, hide the Whisper vs race under developer mode, and write the results of the test into the feature."
-- "Incorporate the speed-up of the rebuild": his pick of options 2, 3 and 4 from the desktop thread.
 
 - **Branch**: 1.0.11, made from gemini-test (which holds all of 1.0.10 plus Gemini). `main` still has only the initial commit and was not touched; the numbered branches are the release line.
 - **One page per tab** (new `src/tabs.rs`; `src/dock.rs` removed): Live, Media, Guide (Ctrl+1/2/3).
@@ -194,25 +204,14 @@ Requests:
   - UI text and GUIDE.md now name places as "Media > Speakers" and "Live > Engine". The "→" arrow shows as a box in Salin's font, so the Guide's arrows became ">".
 - **Engine**: new `EngineChoice::Auto` (default for new settings), settled at Start by `events::automatic(cuda build, whisper ready, key set)`. Race is offered only in developer mode; a saved Race outside it runs as Automatic.
 - **Race verdict** (`race::phrase_lead` / `race::verdict`): every three-word phrase both engines showed (live or finished) and which showed it first. The median and count are shown, with a verdict from 20 shared phrases on, and **Use Whisper / Use Gemini**. The First words and Caught up columns were dropped from the window (they stay in the CSV), because they did not compare like with like.
-- **Quick build**: `[profile.quick]` (inherits release; lto off, 16 codegen units, incremental).
-  - `Build-Salin.ps1 -Quick` builds it with `rust-lld`. If the link step fails it builds again with Microsoft's linker. It then copies the exe to `target\release\salin.exe` with a `salin.exe.quick` marker.
-  - `auto_build.ps1` (build.bat and watch.bat) uses `-Quick`. Its waits went from 2 s and 3 s to 0.5 s and 0.8 s.
-  - `installer/build.rs` refuses a quick exe unless `SALIN_EXE` is set.
-  - The first quick build compiles everything once (laptop: 3 min 11 s; on the desktop it also compiles Whisper with CUDA once, about 7 min).
-- **Not changed here**: the wait times in the desktop's git hook (`.git\hooks`, local to the desktop, not in the repo).
 
 ## Verification (laptop, 2026-12-05, CPU build, no CUDA)
 
 - Build-Salin.ps1 (full): builds. `cargo test --release`: 92 passed, 0 failed, 13 ignored.
   - New tests: tabs, a 1.0.10 settings file, `automatic`, phrase verdict, and every page and Media part drawn headless.
   - Removed: the 5 dock tests.
-- Timings, one-line change to `src/app.rs`:
-  - Full release build: 1 min 46 s.
-  - Quick build with rust-lld: 15.7 s, and 14.4 s for the revert.
-  - Touch only: 3.8 s.
-- The app on screen, from a test folder (`target\uitest`, own settings): the Live and Media pages from the full build, and Live from the quick (rust-lld) build, all drawn correctly.
+- The app on screen, from a test folder (`target\uitest`, own settings): the Live and Media pages, drawn correctly.
 - **Not tested**:
-  - A CUDA quick build with rust-lld (the desktop's first auto build will show it; it falls back to Microsoft's linker if lld fails).
   - Gemini or Race in the new layout with real audio.
   - Dragging a lane piece onto a card on the new Media page by hand.
 
@@ -309,7 +308,7 @@ Not finished. Franz asked to save the work here and continue in a new thread tha
   9. Write into the file: `save_to_path` on the whole file rewrites every tag lofty read (unknown frames can drop); saving only the primary tag changes less. When an old .salin-original exists, no new copy is made: say so before writing. It runs on the UI thread (freezes on big files). The tag text includes [ti:Song N].
   10. Smaller: a failed isolation on a retake is not reported; one Whisper error on a sung line ends the session (report and skip instead); status forced back to "Listening" after loading Large-v3; the Media row needs a repaint when the match result arrives; `media_file` was inserted under `cleanup`'s doc comment.
   - Still to do after fixing: audit, then advisor, on the final diff.
-- Docs: GUIDE.md section "Songs and lyrics" (and add it to `guide_has_the_main_sections`), README 1.0.6 notes, THIRD_PARTY.md (lofty). Version line in README/Cargo (sync_version.ps1 sets Cargo.toml from the branch at build).
+- Docs: GUIDE.md section "Songs and lyrics" (and add it to `guide_has_the_main_sections`), README 1.0.6 notes, THIRD_PARTY.md (lofty). Version line in README/Cargo.
 - Not checked: on screen, a real song, Large-v3 (not on the laptop), the CUDA build, Write into the file on real MP3/FLAC/M4A files, Auto on real content (talk shows with background music).
 - Local build note: the laptop needs LIBCLANG_PATH=E:\dev\toolchains\tmp\libclang\libclang-18.1.1.data\platlib\clang\native (no Visual Studio Clang tools installed).
 
@@ -386,11 +385,6 @@ Verification (laptop, 2026-11-27): `cargo test --release`: see the handoff for t
 Verification (laptop, 2026-11-27): `cargo test --release`: 34 pass, 4 ignored. Real-model checks run by hand: voiceprints of one Windows voice 0.89–0.91 alike, of two different voices 0.20, about 50–65 ms each on the CPU; mpv sound reading of a WAV, a 44.1 kHz stereo WAV and a 4:44 WebM video (0.8 s). In the running app: VoiceID tab (window grows and shrinks back), Open… dialog, video and waveform, drag-marking, New VoiceID from part, naming, Test (47 lines on a live-performance video), Matching side, Guide tab. **End to end:** two VoiceIDs made from two Windows voices, Start, a clip with both voices played through the speakers: the transcript read "David: Hello everyone, …" and "Zira: Thank you so much, …", and the overlay showed each line in that person's colour. Not checked: real human voices / idol content accuracy, the CUDA build with VoiceID (no NVIDIA GPU here), libmpv on the desktop.
 
 
-## What changed in 0.1.7
-
-- Auto builder fix: builds could leave only `salin.exe.old.*` copies and no `salin.exe`. Now the exe is moved aside only when Salin is running, each rename is recorded as it happens and undone if the build fails, and a missing `salin.exe` is restored from the newest saved copy before and after every build. Tested on the laptop: the "only .old copies" state plus a failing build (restored, kept), and a normal build (no rename, new exe). Not tested: the rename while Salin is running.
-
-
 ## What changed in 0.1.6
 
 - The overlay is now a native Windows layered window drawn with GDI+ (`src/overlay.rs`), so text and background have real per-pixel transparency and any installed font works. No top bar: drag anywhere to move, drag the edges to resize; a dashed outline shows on hover while unlocked. New settings: overall opacity, font, bold, italic, alignment, text colour and opacity, live-line colour, background style/colour/opacity, outline width/colour/opacity, shadow colour/opacity, line gap. Boxes hug their text; a small overlay shrinks the text to fit. Settings from 0.1.5 still load.
@@ -403,12 +397,11 @@ Verification (laptop): `cargo test --release` 17 pass, 2 ignored (real-model tes
 ## What changed in 0.1.5
 
 - Settings are saved in `settings.json` (mode, Manual language, panel side, overlay options, overlay position and size). See README → Settings.
-- Auto builder like Bakal's and Lalim's: `watch.bat`, `build.bat`, `auto_build.ps1`, `sync_version.ps1`. It also creates the Desktop and Start Menu shortcuts after a successful build. These files are in Git (Franz may move them to `.gitignore` later).
 - No console window: release builds are Windows GUI programs. A startup failure is shown in a message box.
 - `Uninstall-Salin.ps1` keeps `settings.json`, never deletes the source or `.git` of a Git checkout, stops when Salin is running, and refuses a folder that is not Salin's.
 - The version shown by the app, the installer and the build script comes from `Cargo.toml`.
 
-Verification (laptop): `cargo test --release` 15 pass, 1 ignored (the real-model test). `build.bat` built Salin, synced the version and created both shortcuts. `watch.bat`'s loop built on a touch of `target\.build_trigger`. `Uninstall-Salin.ps1` tested on throwaway folders (Git checkout, plain install, unrelated folder). Not tested: a GitHub Desktop pull triggering a build, and the settings save/restore in the running app (only the unit tests for load/save, defaults and damaged files).
+Verification (laptop): `cargo test --release` 15 pass, 1 ignored (the real-model test). `Uninstall-Salin.ps1` tested on throwaway folders (Git checkout, plain install, unrelated folder). Not tested: the settings save/restore in the running app (only the unit tests for load/save, defaults and damaged files).
 
 
 ## What changed in 0.1.4
