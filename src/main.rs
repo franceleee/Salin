@@ -8,6 +8,8 @@ mod diarize;
 mod dsp;
 mod engine;
 mod events;
+// [Claude] 1.0.22 (Franz): files dragged from File Explorer onto the window.
+mod file_drop;
 mod gemini;
 mod gemini_key;
 mod guide;

@@ -174,8 +174,15 @@ VoiceID has five tabs: **Media** (the player, the timeline and the speaker lanes
 ### Opening a file
 
 1. Show the **Media** tab. The video is at the top of the page; the controls, the timeline and the speaker lanes are under it, then the People / Speakers / Map / Matching / Songs buttons (everything under the video scrolls).
-2. Press **Open…** and choose a video or audio file. Only its sound is used.
+2. Press **Open…** and choose a video or audio file, or drag one from File Explorer onto Salin's window (see below). Only its sound is used.
 3. Salin reads the file's sound (a bar shows the progress), then the video appears with the sound's waveform underneath.
+
+**Dragging a file onto Salin.** Drag a video or sound file from File Explorer and drop it anywhere on Salin's window. While you drag over the window, it dims and a box in the middle says what the drop will do. A dropped file opens exactly as if you had picked it with **Open…**:
+
+- On **Media**, it opens there. On **Live** or **Guide**, Salin shows **Media** and opens it there (Media is the only page with a player).
+- In **Simple mode** nothing opens, because Simple mode has no player: the line at the top says to press **Open the full app** first, then drop the file again. Nothing opens either while **Install model** or **Set up Gemini** is open; close it first.
+- Several files at once: the first video or sound file is opened, and the line at the top says how many were dropped.
+- Other files (a picture, a document, a folder, a link from a web page) are not opened, and the line at the top says which types Salin opens: .mp4, .mkv, .webm, .mov, .avi, .m4v, .ts, .flv, .wmv, .mp3, .m4a, .aac, .wav, .flac, .ogg, .opus and .wma.
 
 ### Player and keys
 
@@ -395,6 +402,7 @@ Salin remembers the window's size (and whether it was maximized), the tab and Me
 
 - **No subtitles appear**: check that Salin says **LIVE** and the sound meter moves while something plays. Salin listens to the default Windows playback device; sound sent to another device is not heard.
 - **Wrong language**: switch to **Manual language** and pick the language; it applies at once.
+- **A file dropped on Salin doesn't open**: the line at the top of the window says why (the file type, Simple mode, an open popup). If the window doesn't dim while you drag over it, Windows isn't letting the drop through: when Salin or File Explorer runs as administrator and the other doesn't, Windows blocks dragging between them. Use **Open…** on Media then. If Salin said when it started that dragging from File Explorer can't work, use **Open…** too.
 - **A song shows nothing or "English"**: set **Song lyrics** to **On** (it is Off by default, and then singing is treated as speech or ignored). The line under Start says what Salin hears. Use the Whisper engine; Gemini has no song lyrics.
 - **Subtitles lag behind**: look at the speed in the top bar. Above 1.0× the PC is too slow for live translation (see **Speed**). With a Large model, try Whisper Medium.
 - **Lines appear for music or silence, or words are made up**: make sure the speech detector is installed (no warning about it in the window). Large-v2 makes things up less often than Medium.

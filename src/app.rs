@@ -31,6 +31,8 @@ use std::time::{Duration, Instant};
 // the guided Gemini setup.
 mod gemini_setup;
 mod simple;
+// [Claude] 1.0.22 (Franz): files dragged from File Explorer onto the window.
+mod dropped;
 
 const DETECTION_LABEL: &str = if cfg!(feature = "cuda") { "Checked on every line" } else { "Checked again every 5 s" };
 
@@ -152,6 +154,8 @@ pub struct SalinApp {
     speech: speech::SpeechSettings,
     speech_live: Option<speech::Live>,
     output_devices: Option<Result<Vec<(String, String)>, String>>,
+    /// [Claude] 1.0.22: the check that Windows can deliver dropped files has run.
+    drop_checked: bool,
 }
 
 impl SalinApp {
@@ -310,6 +314,7 @@ impl SalinApp {
             speech: saved_speech,
             speech_live: None,
             output_devices: None,
+            drop_checked: false,
         }
     }
 
@@ -1896,6 +1901,8 @@ impl eframe::App for SalinApp {
         if self.songs.busy() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+        // [Claude] 1.0.22 (Franz): a file dropped from File Explorer.
+        self.take_dropped_files(ctx);
         // [Claude] 1.0.13 (Franz): Simple mode until Open the full app.
         if self.full_app {
             self.show_main(ctx);
@@ -1903,6 +1910,7 @@ impl eframe::App for SalinApp {
             self.show_simple(ctx);
         }
         self.popups(ctx);
+        self.drop_hover_overlay(ctx);
         if std::mem::take(&mut self.voice_page.show_speakers) {
             self.media_view = MediaView::Speakers;
         }

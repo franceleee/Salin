@@ -1,3 +1,22 @@
+# Salin 1.0.22 — drag a video or sound file onto Salin
+
+## What changed in 1.0.22 (Franz, 2026-12-11)
+
+Request: a video or sound file dragged from File Explorer onto the window opens like Media > Open…; every drop says what was opened or why nothing was; a drop overlay while dragging; check that audio capture's COM set up can't silently stop drops.
+
+- **Branch**: 1.0.22, made from 1.0.21.
+- **Which pickers open media**: only Media > Open… (`voiceid_page.rs`). The other file dialogs save (race CSV, TXT, SRT, song lyrics) or pick the models folder, so drops don't touch them.
+- **`voiceid_page.rs`**: `open_dialog` now only picks the file; `open_path` (new, public) does the opening steps it had (cancel the old read, stop the player, clear marks, Test and added clips, read the new file's sound). Open… and a drop both use `open_path`. The dialog's type list is `file_drop::MEDIA_EXTENSIONS`.
+- **`file_drop.rs`** (new, no window code): `plan` decides what a drop does from the dropped paths (folder or not), the items that came without a file, and where it landed (`Place`: Media, another full-app page, Simple mode, a popup). The first video or sound file opens; on Live or Guide Salin switches to Media first (it is the only page with a player); Simple mode only says to press Open the full app (switching to the full app is a saved setting, too big for a drop); with Install model or Set up Gemini open it says to close it first. A wrong type, a folder or a link names the types Salin opens; several items open the first media file and say how many were dropped. `hover_text` gives the two lines of the drop box. 7 unit tests.
+- **`app/dropped.rs`** (new): takes `raw.dropped_files` each frame before the page is drawn and acts on the plan; messages go to the amber warning line at the top (Simple mode and the full app), the file's own progress and "Opened <name>" or the error to the Media page's line, as with Open…. While files are dragged over the window (`raw.hovered_files`), the window dims (black 160), an accent outline runs round it and a square panel-coloured box with an accent edge says e.g. "Drop a video or sound file to open it" / "Salin shows the Media page and opens it there." When Windows gives the dragged names and none can be opened, it says so before the drop. One headless test (Simple mode, Live -> Media with two files, a picture, a popup, the box on every page).
+- **COM check**: Windows delivers Explorer drops only to a window whose thread started OLE (winit calls OleInitialize when the window opens). All of Salin's WASAPI calls that start COM in multi-thread mode run on their own threads (capture, the voice player, the output list, which is listed on a spawned thread), and nothing touches COM on the main thread before the window opens; rfd's dialogs use single-thread mode, which is compatible. If something did start multi-thread mode first, winit 0.30.13 would panic when the window opens (so Salin would not start, rather than lose drops silently). Still, like Bakal, `file_drop::explorer_drop_problem` (CoGetApartmentType, windows-sys `Win32_System_Com`) runs on the first frame and shows a warning if the window's thread is not ready for drops.
+- **Docs**: GUIDE.md (VoiceID > Opening a file, Troubleshooting), README 1.0.22 (and the missing 1.0.21 line). **Version**: Cargo.toml / Cargo.lock 1.0.22.
+
+Validation (desktop, 2026-12-11):
+- `Build-Salin.ps1`: built with NVIDIA CUDA, 8 warnings, all in older code (5 "falling back to f32" in theme.rs/app.rs, 2 unread fields in events.rs, 1 linker LNK4098 note); none in the new code.
+- `cargo test --release` (CPU): 124 passed, 0 failed, 14 ignored. New: the 7 `file_drop` tests and `app::dropped::dropped_files_open_on_media_or_say_why_not`.
+- **Not tested**: a real drag from File Explorer onto the window on screen (headless only), and the start-up COM check on a real window. Check on the desktop: drag a video onto Live, Media and Guide, a picture, several files, and a file in Simple mode.
+
 # Salin 1.0.21 — a Gemini key of any shape is accepted
 
 ## What changed in 1.0.21 (Franz, 2026-12-09)

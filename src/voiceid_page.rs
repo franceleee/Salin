@@ -306,14 +306,23 @@ impl VoiceIdPage {
         }
     }
 
+    /// [Claude] 1.0.22: Open… picks the file; open_path opens it, the same
+    /// way for a file dropped from File Explorer.
     fn open_dialog(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Video and audio", &["mp4", "mkv", "webm", "mov", "avi", "m4v", "ts", "flv", "wmv", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma"])
+            .add_filter("Video and audio", &crate::file_drop::MEDIA_EXTENSIONS)
             .add_filter("All files", &["*"])
             .pick_file()
         else {
             return;
         };
+        self.open_path(path);
+    }
+
+    /// [Claude] 1.0.22 (Franz): opens a video or audio file: stops what the
+    /// last file was doing, then reads the new file's sound. Used by Open…
+    /// and by a file dropped on the window.
+    pub fn open_path(&mut self, path: PathBuf) {
         self.cancel_decode.store(true, Ordering::Relaxed);
         self.cancel_decode = Arc::new(AtomicBool::new(false));
         self.player.stop();

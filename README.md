@@ -1,8 +1,18 @@
-# Salin 1.0.20
+# Salin 1.0.22
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.22: drag a video or sound file onto Salin
+
+- **Drag and drop from File Explorer**: drop a video or sound file anywhere on Salin's window and it opens on **Media**, exactly as with **Open…**. Dropped on Live or Guide, Salin shows Media and opens it there. While a file is dragged over the window, it dims and says what the drop will do.
+- Nothing is opened silently or dropped without a word: several files open the first video or sound file and say so; a picture, a document or a folder is not opened and Salin lists the types it opens; in Simple mode (no player) Salin says to open the full app first.
+- At start Salin checks that Windows can deliver dropped files to its window, and says so if it can't.
+
+## 1.0.21: a Gemini key of any shape
+
+- **Set up Gemini** accepts Google's newer keys (they start "AQ." and contain a dot). Google's own check decides whether a key works.
 
 ## 1.0.20: one build script
 
