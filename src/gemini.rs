@@ -14,6 +14,7 @@
 //! (gemini_key.rs), else the GEMINI_API_KEY environment variable; it is
 //! never written to settings, logs or messages.
 
+use crate::console::{self, Part};
 use crate::events::{TranscriptEntry, UiEvent};
 use anyhow::{Result, anyhow, bail};
 use base64::Engine as _;
@@ -45,6 +46,29 @@ pub fn api_key() -> Option<String> {
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
+/// [Claude] 1.0.23 (Franz): Gemini can translate into any language. The
+/// language list comes from Whisper, whose codes are BCP-47 except Javanese.
+pub fn gemini_code(code: &str) -> String {
+    match code {
+        "jw" => "jv".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// Two language codes name the same language (the region is ignored, and
+/// Filipino is Tagalog).
+pub fn same_language(a: &str, b: &str) -> bool {
+    let base = |code: &str| {
+        let base = code.split(['-', '_']).next().unwrap_or(code).trim().to_ascii_lowercase();
+        match base.as_str() {
+            "fil" => "tl".to_owned(),
+            "jw" => "jv".to_owned(),
+            _ => base,
+        }
+    };
+    !a.trim().is_empty() && base(a) == base(b)
+}
+
 /// Removes the key from a message before it is shown anywhere.
 fn scrub(message: String, key: &str) -> String {
     if key.is_empty() { message } else { message.replace(key, "***") }
@@ -55,7 +79,7 @@ fn setup_message(target: &str, voice: &str, no_interruption: bool, handle: Optio
         "model": MODEL,
         "generationConfig": {
             "responseModalities": ["AUDIO"],
-            "translationConfig": { "targetLanguageCode": target, "echoTargetLanguage": true }
+            "translationConfig": { "targetLanguageCode": gemini_code(target), "echoTargetLanguage": true }
         },
         "inputAudioTranscription": {},
         "outputAudioTranscription": {}
@@ -305,7 +329,14 @@ pub struct VoiceOut {
 
 /// Streams the audio to Gemini until stop is set or the audio ends.
 pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32>>, events: Sender<UiEvent>, stop: Arc<AtomicBool>, speech: Option<VoiceOut>) -> Result<()> {
+    // [Claude] 1.0.23: the key never reaches the console or the log file.
+    console::hide_secret(&key);
     let _ = events.send(UiEvent::Status("Connecting to Gemini".to_owned()));
+    console::info(Part::Gemini, format!("Connecting to Gemini ({MODEL}), translating into {}, voice {}", gemini_code(&target), match &speech {
+        Some(out) if out.voice.is_empty() => "on (like the speaker)".to_owned(),
+        Some(out) => format!("on ({})", out.voice),
+        None => "off".to_owned(),
+    }));
     let voice = speech.as_ref().map(|s| s.voice.clone()).unwrap_or_default();
     // [Claude] 1.0.18: with the voice on, ask Gemini to finish speaking when
     // new speech starts. The translate model may not take that or session
@@ -320,14 +351,20 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
     for (with_resumption, no_interruption) in attempts {
         match connect(&key, &target, &voice, no_interruption, None, with_resumption) {
             Ok(socket) => { connected = Some((socket, with_resumption, no_interruption)); break; }
-            Err(e) => failures.push(format!("{e:#}")),
+            Err(e) => {
+                console::warn(Part::Gemini, format!("Gemini refused the setup (session resumption {}, finish speaking {}): {e:#}", if with_resumption { "on" } else { "off" }, if no_interruption { "on" } else { "off" }));
+                failures.push(format!("{e:#}"));
+            }
         }
     }
     let Some((mut socket, resumption, no_interruption)) = connected else {
         bail!(failures.join("; then: "));
     };
+    console::info(Part::Gemini, format!("Connected to Gemini (session resumption {}, finish speaking {})", if resumption { "on" } else { "off" }, if no_interruption { "on" } else { "off" }));
     if speech.is_some() && !no_interruption {
-        let _ = events.send(UiEvent::Warning("Gemini did not accept \"finish speaking when new speech starts\", so it may still stop its own voice mid-sentence.".to_owned()));
+        let message = "Gemini did not accept \"finish speaking when new speech starts\", so it may still stop its own voice mid-sentence.".to_owned();
+        console::warn(Part::Gemini, message.clone());
+        let _ = events.send(UiEvent::Warning(message));
     }
     let _ = events.send(UiEvent::EngineReady { backend: "Gemini (cloud)".to_owned() });
     let session_start = Instant::now();
@@ -338,6 +375,7 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
     let mut audio_open = true;
     let mut sent_seconds = 0.0_f64;
 
+    let target_code = target.clone();
     let finish = |line: &mut LineBuilder, language: &Option<String>, now: Instant, force: bool, events: &Sender<UiEvent>| {
         let started = line.started;
         if let Some(text) = line.take_finished(now, force) {
@@ -348,7 +386,8 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
                 start,
                 end: end.max(start),
                 source_name: language_name(&code),
-                translated: !code.starts_with("en"),
+                // [Claude] 1.0.23: translated unless it was already in the target language.
+                translated: !same_language(&code, &target_code),
                 source_code: code,
                 text,
                 speaker: None,
@@ -402,13 +441,14 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
                     let now = Instant::now();
                     if let Some(code) = parsed.language {
                         if language.as_deref() != Some(code.as_str()) {
+                            console::info(Part::Gemini, format!("Gemini hears {} ({code})", language_name(&code)));
                             let _ = events.send(UiEvent::LanguageDetected { name: language_name(&code), code: code.clone(), confidence: 1.0 });
                             language = Some(code);
                         }
                     }
                     // [Claude] 1.0.17: the translated speech, unless the speaker was already speaking English.
                     if let Some(out) = &speech {
-                        if crate::speech::speak_language(language.as_deref()) {
+                        if crate::speech::speak_language(language.as_deref(), &target) {
                             for (data, mime) in &parsed.audio {
                                 if let Some(samples) = crate::speech::decode_pcm16(data) {
                                     let _ = out.audio.send(crate::speech::to_rate(samples, crate::speech::rate_of(mime)));
@@ -423,7 +463,8 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
                     }
                     if parsed.interrupted {
                         if let Some(out) = &speech {
-                            out.interruptions.fetch_add(1, Ordering::Relaxed);
+                            let times = out.interruptions.fetch_add(1, Ordering::Relaxed) + 1;
+                            console::info(Part::Gemini, format!("Gemini stopped its own voice (time {times} this session)"));
                         }
                     }
                     if parsed.turn_done {
@@ -433,10 +474,12 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
                         handle = Some(new);
                     }
                     if parsed.go_away {
+                        console::info(Part::Gemini, "Gemini asked Salin to reconnect (goAway)");
                         reconnect = true;
                     }
                 }
                 Err(Ok(Message::Close(frame))) => {
+                    console::warn(Part::Gemini, format!("{} after {:.0} s of audio{}", close_reason(frame.as_ref()), sent_seconds, if handle.is_some() { "; reconnecting" } else { "" }));
                     if handle.is_some() && !stop.load(Ordering::Relaxed) {
                         reconnect = true;
                         break;
@@ -446,6 +489,7 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
                 Err(Ok(_)) => {}
                 Err(Err(e)) if is_timeout(&e) => break,
                 Err(Err(tungstenite::Error::ConnectionClosed)) | Err(Err(tungstenite::Error::AlreadyClosed)) => {
+                    console::warn(Part::Gemini, format!("The Gemini connection closed after {:.0} s of audio{}", sent_seconds, if handle.is_some() { "; reconnecting" } else { "" }));
                     if handle.is_some() { reconnect = true; break; }
                     bail!("Gemini closed the connection");
                 }
@@ -461,9 +505,15 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
             let _ = events.send(UiEvent::Status("Gemini asked to reconnect; reconnecting".to_owned()));
             loop {
                 match connect(&key, &target, &voice, no_interruption, handle.as_deref(), resumption) {
-                    Ok(next) => { socket = next; reconnects = 0; break; }
+                    Ok(next) => {
+                        console::info(Part::Gemini, "Reconnected to Gemini");
+                        socket = next;
+                        reconnects = 0;
+                        break;
+                    }
                     Err(e) => {
                         reconnects += 1;
+                        console::warn(Part::Gemini, format!("Reconnecting to Gemini failed (try {reconnects} of {MAX_RECONNECTS}): {e:#}"));
                         if reconnects >= MAX_RECONNECTS {
                             return Err(e.context("could not reconnect to Gemini"));
                         }
@@ -480,6 +530,7 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
     finish(&mut line, &language, Instant::now(), true, &events);
     let _ = socket.close(None);
     let _ = events.send(UiEvent::Status(format!("{:.0} s of audio sent", sent_seconds)));
+    console::info(Part::Gemini, format!("Gemini session ended: {:.0} s of audio sent", sent_seconds));
     Ok(())
 }
 
@@ -492,6 +543,14 @@ mod tests {
         let setup = setup_message("en", "", false, None, true);
         assert_eq!(setup["setup"]["model"], MODEL);
         assert_eq!(setup["setup"]["generationConfig"]["translationConfig"]["targetLanguageCode"], "en");
+        // [Claude] 1.0.23 (Franz): any target language; Javanese gets its BCP-47 code.
+        assert_eq!(setup_message("es", "", false, None, true)["setup"]["generationConfig"]["translationConfig"]["targetLanguageCode"], "es");
+        assert_eq!(setup_message("jw", "", false, None, true)["setup"]["generationConfig"]["translationConfig"]["targetLanguageCode"], "jv");
+        assert!(same_language("en-US", "en"));
+        assert!(same_language("ES", "es-419"));
+        assert!(same_language("fil", "tl"));
+        assert!(!same_language("en", "es"));
+        assert!(!same_language("", "en"), "an unknown language is not the target");
         assert!(setup["setup"]["outputAudioTranscription"].is_object());
         assert!(setup["setup"]["sessionResumption"].is_object());
         assert!(setup_message("en", "", false, None, false)["setup"].get("sessionResumption").is_none());

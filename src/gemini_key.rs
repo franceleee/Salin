@@ -124,6 +124,8 @@ pub fn masked(key: &str) -> String {
 /// Asks Google whether the key works (lists the models it may use). Ok holds
 /// a line for the person; Err says why it did not work. Blocks up to 20 s.
 pub fn check(key: &str) -> Result<String, String> {
+    // [Claude] 1.0.23: the key is hidden in the console and the log file.
+    crate::console::hide_secret(key);
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()

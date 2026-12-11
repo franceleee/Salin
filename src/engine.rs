@@ -396,6 +396,7 @@ impl SpeakerNamer {
 
     fn report(&mut self, message: String, events: &Sender<UiEvent>) {
         if self.reported.as_deref() != Some(message.as_str()) {
+            crate::console::warn(crate::console::Part::VoiceId, message.clone());
             let _ = events.send(UiEvent::Warning(message.clone()));
             self.reported = Some(message);
         }
@@ -495,6 +496,7 @@ impl MusicWorker {
 
     fn report(&mut self, message: String, events: &Sender<UiEvent>) {
         if !self.reported.contains(&message) {
+            crate::console::warn(crate::console::Part::Songs, message.clone());
             let _ = events.send(UiEvent::Warning(message.clone()));
             self.reported.push(message);
         }
@@ -678,6 +680,7 @@ pub fn run_translation_worker(
     let mut music = MusicWorker::new(music_setup, model.vad_path.clone(), mode, &chosen.1);
     let mut namer = SpeakerNamer { setup: voice, model: None, reported: None, isolator: None, isolation_failed: false };
     let _ = events.send(UiEvent::Status(format!("Loading {}", model.name)));
+    crate::console::info(crate::console::Part::Whisper, format!("Loading {} from {}", model.name, model.path.display()));
     let use_gpu = cfg!(feature = "cuda");
     let mut context_parameters = WhisperContextParameters::default();
     context_parameters.use_gpu(use_gpu);
@@ -686,6 +689,7 @@ pub fn run_translation_worker(
     let mut state = context.create_state().context("could not create the Whisper translation state")?;
     let backend = if use_gpu { "NVIDIA CUDA" } else { "CPU" };
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
+    crate::console::info(crate::console::Part::Whisper, format!("{} loaded on {backend} ({threads} processor threads)", model.name));
     let _ = events.send(UiEvent::EngineReady { backend: backend.to_owned() });
 
     // [Claude] 1.0.5: Silero VAD finds the speech; without it Salin listens
@@ -693,7 +697,9 @@ pub fn run_translation_worker(
     let mut splitter = match SileroVad::load(&model.vad_path) {
         Ok(vad) => PhraseSplitter::with_vad(vad),
         Err(error) => {
-            let _ = events.send(UiEvent::Warning(format!("The speech detector is off, so speech is found by loudness (music may be taken for speech): {error}")));
+            let message = format!("The speech detector is off, so speech is found by loudness (music may be taken for speech): {error}");
+            crate::console::warn(crate::console::Part::Whisper, message.clone());
+            let _ = events.send(UiEvent::Warning(message));
             PhraseSplitter::new()
         }
     };
@@ -743,7 +749,9 @@ pub fn run_translation_worker(
             splitter.flush(&mut ready);
         }
         if let Some(error) = splitter.detector_failed.take() {
-            let _ = events.send(UiEvent::Warning(format!("The speech detector stopped, so speech is now found by loudness: {error}")));
+            let message = format!("The speech detector stopped, so speech is now found by loudness: {error}");
+            crate::console::warn(crate::console::Part::Whisper, message.clone());
+            let _ = events.send(UiEvent::Warning(message));
         }
 
         // [Claude] 1.0.6: Music mode: saved lines due now, and the sung lines.
@@ -990,6 +998,9 @@ pub(crate) fn decode(
         let id = state.full_lang_id_from_state();
         if let Some(found) = get_lang_str(id) {
             let name = get_lang_str_full(id).unwrap_or("Unknown").to_owned();
+            if language.code.as_deref() != Some(found) {
+                crate::console::info(crate::console::Part::Whisper, format!("Whisper hears {name} ({found})"));
+            }
             language.code = Some(found.to_owned());
             language.checked_at = Some(Instant::now());
             let _ = events.send(UiEvent::LanguageDetected { code: found.to_owned(), name, confidence: 1.0 });

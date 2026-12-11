@@ -211,12 +211,18 @@ impl VoiceIdPage {
         self.model_path = model_path;
     }
 
+    /// [Claude] 1.0.23: the page's messages go to the console too (once,
+    /// when the part they came from already recorded them).
     fn note(&mut self, text: impl Into<String>) {
-        self.message = Some((text.into(), theme::muted()));
+        let text = text.into();
+        crate::console::shown(crate::console::Level::Info, crate::console::Part::Media, &text);
+        self.message = Some((text, theme::muted()));
     }
 
     fn problem(&mut self, text: impl Into<String>) {
-        self.message = Some((text.into(), BAD));
+        let text = text.into();
+        crate::console::shown(crate::console::Level::Error, crate::console::Part::Media, &text);
+        self.message = Some((text, BAD));
     }
 
     fn player_result(&mut self, result: Result<(), String>) {
@@ -733,8 +739,15 @@ impl VoiceIdPage {
                 }
                 Action::Changed => changed = true,
                 Action::Undo => changed |= self.undo(store, find),
-                Action::Note(text) => self.note(text),
-                Action::Problem(text) => self.problem(text),
+                // [Claude] 1.0.23: Find speakers, voice isolation and their models.
+                Action::Note(text) => {
+                    crate::console::info(crate::console::Part::Speakers, text.clone());
+                    self.note(text);
+                }
+                Action::Problem(text) => {
+                    crate::console::error(crate::console::Part::Speakers, text.clone());
+                    self.problem(text);
+                }
             }
         }
         changed
@@ -759,7 +772,15 @@ impl VoiceIdPage {
         let finder_actions = self.finder.poll(store, &settings.find);
         changed |= self.act(finder_actions, store, ctx, &settings.find);
         changed |= self.shortcuts(ctx, store, settings, keys);
+        // [Claude] 1.0.23: every player line goes to the console (they were
+        // only shown when they were errors).
         for (text, kind) in self.player.take_console_notes() {
+            let level = match kind {
+                0 => crate::console::Level::Info,
+                1 => crate::console::Level::Warning,
+                _ => crate::console::Level::Error,
+            };
+            crate::console::record(level, crate::console::Part::Player, text.clone());
             if kind >= 2 {
                 self.problem(text);
             }

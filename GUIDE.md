@@ -21,11 +21,11 @@ Salin opens in Simple mode until you press **Open the full app**. It is one page
 
 - **Engine**: Automatic, Whisper (on this PC) or Gemini (Google's cloud), the same choice as the full app's Engine (see **Engine**). Without an NVIDIA graphics card Whisper is slow (about 20 seconds a line on a laptop processor), so **Set up Gemini…** is here too. With Gemini, **Start** works without the Whisper model.
 - **Install model**: shown near the top only while Whisper is the engine and its speech model isn't installed yet (it is gone once installed, and with Gemini). **Install model…** asks whether to install Whisper automatically, then which folder to keep it in (the suggested folder is filled in; type another or press **Browse…**). Salin checks that it can save files there and that the drive has room, then downloads the model.
-- **Voice**: only with the Gemini engine. **Speak the translation**, Gemini reading the English aloud (see **Voice** under Engine). The voice, output and volume are picked in the full app, and shown only while the switch is on.
+- **Voice**: only with the Gemini engine. **Speak the translation**, Gemini reading the translation aloud (see **Voice** under Engine). The voice, output and volume are picked in the full app, and shown only while the switch is on.
 - **Start**: starts and stops the live subtitles.
 - **Captions**: every English line, newest at the bottom. With room (the Wide layout, a window at least 900 px wide) they sit on the left and the settings on the right. While the floating overlay is on, the subtitles show there instead.
 - **Subtitle overlay**: **Show subtitles over other windows**, **Show only the line being spoken**, **Lock it in place**, **Hide its buttons until I point at it**, **Keep the box the same size**, and **Text size**.
-- **Translate**: with Whisper: Automatic, Always English, or a language you pick (a change applies at once, no Stop and Start), the language Salin hears and how long ago it checked, and **Song lyrics** (Off, On, Auto). With Gemini only the language heard is shown, because Gemini works the language out itself.
+- **Translate**: with Whisper: Automatic, Always English, or a language you pick (a change applies at once, no Stop and Start), the language Salin hears and how long ago it checked, and **Song lyrics** (Off, On, Auto). With Gemini: **Translate to** (the language Gemini translates into, English unless you pick another; see **Translate to** under Engine) and the language heard, because Gemini works the spoken language out itself.
 - Under **Start**, a line says what Salin is doing: listening, hearing speech, writing the line, or why nothing shows (for example "Sound is playing, but no speech is heard. For a song, set Song lyrics to On.").
 
 **Only what applies is shown.** Settings that don't apply to the way Salin is set up are hidden, not greyed out: Whisper's model, language mode, Song lyrics and Speaker names with the Gemini engine; the Voice with Whisper; the voice, output and volume while Speak the translation is off; the overlay's settings while the overlay is off; a colour when its box, outline or shadow is off; **Set up Gemini** once a key is saved (Simple mode shows nothing then; the full app keeps **Change key…** and **Remove key**) and while Whisper is picked.
@@ -55,6 +55,7 @@ Salin shows one page at a time. Three tabs across the top pick the page, and the
   - **App**: audio and models, Tray, Window (Wide or Narrow) and Developer.
 - **Media** (**Ctrl+2**): the VoiceID player. The video is at the top, and under it are the controls, the timeline, the speaker lanes and Test. Below those, on the same page, a row of buttons picks **People**, **Speakers**, **Map**, **Matching** or **Songs**. Because the cards and the lanes are on one page, you can still drag a piece from a lane onto a person's card.
 - **Guide** (**Ctrl+3**): this guide.
+- **Console** (**Ctrl+4**, only while developer mode is on): every error, warning and step Salin recorded (see **Console** under Developer mode).
 - When the page is wide, settings spread out into columns side by side. When it is narrow, they stack. Cards fill the width in a grid.
 - Salin never changes the window's size or shape by itself. It opens at the size you left it (maximized if it was), on the tab and Media part you left it on.
 - Before 1.0.11 the window had movable panels and ten tabs; 1.0.11 had only the one-column pages (now **Narrow**). A layout saved by an older Salin is ignored; nothing else in `settings.json` is lost.
@@ -64,13 +65,13 @@ Salin shows one page at a time. Three tabs across the top pick the page, and the
 Salin has an icon in the system tray, by the clock (it may be under the **^** arrow at first; drag it onto the taskbar to keep it in view).
 
 - **Minimize** Salin and it leaves the taskbar: only the tray icon is left. It keeps translating, and the overlay keeps showing subtitles.
-- **Click the icon** for a small panel:
-  - **Live translate** switch: turns live translation on or off, the same as **Start** / **Stop** in the window. It shows **Starting…** and **Stopping…** while it switches, and the line under it says what Salin is doing. Without a speech model installed it can't be turned on; open Salin to download one.
-  - **Show full app** brings Salin's window back (maximized again if it was).
-  - Click anywhere else, or press **Esc**, to close the panel. **Space** or **Enter** flips the switch.
-- **Right-click the icon** for **Close**: it quits Salin completely, the window, the overlay, the panel and the icon, the same as the window's **×**. Settings are saved first.
+- **Click the icon** and Salin's window opens at once (maximized again if it was). Before 1.0.23 a click opened a small panel first, with **Show full app** on it.
+- **Right-click the icon** for a menu:
+  - **Start live translate** / **Stop live translate**: the same as **Start** / **Stop** in the window. It is greyed out while Salin is stopping, and when no speech model is installed (open Salin to download one).
+  - **Show Salin**: the same as clicking the icon.
+  - **Close**: quits Salin completely, the window, the overlay and the icon, the same as the window's **×**. Settings are saved first.
 - The icon (Salin's sound bars) is in colour while live translation is on and grey while it is off; hovering over it says which.
-- **Live > App > Tray > Minimize to the tray**: turn it off to keep Salin on the taskbar when minimized. The icon and its panel stay either way.
+- **Live > App > Tray > Minimize to the tray**: turn it off to keep Salin on the taskbar when minimized. The icon and its menu stay either way.
 - If Windows doesn't let Salin add its icon, minimizing keeps Salin on the taskbar, and the window says so.
 
 ## Translate
@@ -108,22 +109,48 @@ Picking **Gemini** without a key, pressing **Set up Gemini…** under Engine, or
 
 Under Engine, **Change key…** pastes a new key and **Remove key** deletes the saved one from this PC. A `GEMINI_API_KEY` environment variable still works too; a key saved with Set up Gemini is used first. Google sets the key's limits and any charges; AI Studio shows them.
 
+### Translate to
+
+**Live > Translation > Translate > Translate to** (and **Translate** in Simple mode; shown only with the **Gemini** engine): the language Gemini translates into. English unless you pick another, for example English speech into Spanish.
+
+- The subtitles and the spoken voice (Voice) are both in that language.
+- Gemini still works out the spoken language by itself. Speech already in the language picked is written down as it is (and not spoken again).
+- Used from the next Start: while Salin runs, a change waits until you Stop and Start, and Salin says so.
+- Whisper always translates into English, so Translate to is only there with Gemini. Race always compares the two engines in English.
+
 ### Voice
 
-**Live > Translation > Voice** (and **Voice** in Simple mode; shown only with the **Gemini** engine): Salin can read the English translation aloud in one of Google's voices, about a second behind the speaker. Gemini makes the speech together with the subtitles, so it costs no extra step. Whisper writes subtitles only, so with Whisper the Voice is not shown.
+**Live > Translation > Voice** (and **Voice** in Simple mode; shown only with the **Gemini** engine): Salin can read the translation aloud in one of Google's voices, about a second behind the speaker. Gemini makes the speech together with the subtitles, so it costs no extra step. Whisper writes subtitles only, so with Whisper the Voice is not shown.
 
 - **Speak the translation**: on or off. It changes at once while Salin runs (when it was on at Start).
 - **Voice**: **Like the speaker** (Gemini copies each speaker's own voice; it can drift after long pauses or when people talk over each other) or a named Google voice (Kore, Aoede, Leda, Zephyr, Puck, Charon, Fenrir, Orus), the same for everyone. Used from the next Start.
 - **Output**: the Windows default output, or any speakers or headphones on the PC (**Refresh outputs** after plugging some in). Used from the next Start. If the saved output isn't connected, the default output is used and Salin says so.
 - **Volume**: how loud the voice is. Changes at once.
-- Speech that is already in English is not spoken again.
+- Speech that is already in the language it is translated into (English, unless **Translate to** says otherwise) is not spoken again.
 - Every sentence is spoken to the end, never cut off. During long nonstop talk the voice falls behind and catches up in the pauses. Salin also asks Gemini to finish speaking when new speech starts; if Gemini still stops its own voice, Voice shows how many times it did this session. Only if the voice fell 10 minutes behind would the oldest part be skipped, with a message.
 
 While the voice is on, Salin listens to every program on the PC except itself, so its own voice is never translated again. That also leaves out the sound of Salin's own Media player for that session. This needs Windows 10 version 2004 or newer; if Windows can't do it, the voice is muted for that session and Salin says why.
 
 ## Developer mode
 
-**Live > App > Developer > Developer mode** (off by default) adds the Whisper vs Gemini race:
+**Live > App > Developer > Developer mode** (off by default) adds the **Console** tab and the Whisper vs Gemini race.
+
+### Console
+
+The **Console** tab (**Ctrl+4**) lists everything Salin recorded this session, one line each: the time, **INFO**, **WARN** or **ERROR**, and the part of Salin it came from, for example `14:02:11.348  ERROR  [Gemini]  Gemini closed the connection (code 1011)`.
+
+- Every part reports to it: App, Settings, Models (downloads), Audio (capture), Whisper, Gemini (connecting, reconnecting, disconnects), Voice (the spoken translation and its output), Race, Overlay, Media, Player (mpv), VoiceID, Speakers (Find speakers, voice isolation), Songs, Tray, and Crash.
+- **Show** picks everything, warnings and errors, or errors only; **Every part** picks one part; **Search** keeps the lines with that text. **Follow new lines** keeps the newest line in view.
+- **Copy** copies the lines shown. Clicking a line copies that line. **Clear** empties the page (the log file keeps every line). **Open log folder** opens the log files in File Explorer.
+- The tab's name shows how many errors there are, for example **Console (2)**.
+
+**The log file** is written all the time, whether developer mode is on or not, so turning developer mode on later shows the whole session: `logs\salin-YYYY-MM-DD.log` in Salin's folder, one file per day. Log files older than 7 days are deleted when Salin starts.
+
+- **Crashes**: if Salin crashes, the reason is written to the log before it closes: a crash in Salin's own code with the file and line, or a crash in native code (Whisper, ONNX Runtime, mpv, a graphics driver) with the Windows error and the DLL it happened in. Open the log afterwards to see the last lines before the crash.
+- Keys are never written: the Gemini key, and anything that looks like a Google key, shows as `[key hidden]`.
+- What is recorded: errors and warnings (including the ones that used to only flash by in the window, or none at all), what Salin did (starting and stopping, the engine and device, the language heard, model downloads, Gemini's connection), the status line and the messages on Media and Songs. The subtitles themselves are not recorded.
+
+### Race
 
 - **Engine > Race: both side by side** runs both engines on the same sound. Lines show as `[Whisper] …` and `[Gemini] …`.
 - **Race: Whisper vs Gemini** (under Developer) gives the answer: which engine showed the same words sooner, by how much, and on how many phrases. It matches every three-word phrase both engines showed, live or finished, and checks which showed it first. It needs at least 20 shared phrases, so let it run a few minutes on a video with plenty of talking.
@@ -382,7 +409,7 @@ On an NVIDIA graphics card, finished lines are worked out with beam search (Whis
 
 Salin's settings are on the **Live** page; there is no separate Settings tab. **App > Audio and models** shows the audio source (the PC's whole sound output), whether the engine runs on the graphics card (CUDA) or the processor (CPU), and which models are installed. **App > Tray** has **Minimize to the tray** (see **Tray icon**). **App > Developer** has developer mode.
 
-Salin remembers the window's size (and whether it was maximized), the tab and Media part you were on, the layout (Wide or Narrow) and where the dividers are, the translation mode, the manual language, the engine, developer mode, every overlay option, the overlay's position and size, the VoiceID matching settings, whether minimizing goes to the tray, Simple mode or the full app, and the models folder you picked. A damaged settings file is copied to `settings.damaged.json` and the defaults are used; Salin says so in the window. The same goes for `voiceid.json`.
+Salin remembers the window's size (and whether it was maximized), the tab and Media part you were on, the layout (Wide or Narrow) and where the dividers are, the translation mode, the manual language, the engine, developer mode, every overlay option, the overlay's position and size, the VoiceID matching settings, whether minimizing goes to the tray, Simple mode or the full app, the models folder you picked, and the language Gemini translates into. A damaged settings file is copied to `settings.damaged.json` and the defaults are used; Salin says so in the window. The same goes for `voiceid.json`.
 
 ## Speed
 
@@ -395,7 +422,7 @@ Salin remembers the window's size (and whether it was maximized), the tab and Me
 ## Privacy and files
 
 - With **Whisper** (and with **Automatic** when it picks Whisper), no cloud service is used. With **Gemini**, the PC's sound is sent to Google while Salin runs (Set up Gemini says so once); the spoken translation (Voice) comes back from Google with the subtitles. The only downloads are the models, each checked before use: the speech model and speech detector, the voiceprint model, and for VoiceID's automatic features the speaker-finding model and the two voice isolation models.
-- Salin's files are in its own folder: `models` (all the models, unless you picked another folder in **Install model**), `settings.json`, and `voiceid` (VoiceID cards). A Gemini key saved with **Set up Gemini** is in Windows Credential Manager, under "Salin/Gemini API key".
+- Salin's files are in its own folder: `models` (all the models, unless you picked another folder in **Install model**), `settings.json`, `voiceid` (VoiceID cards) and `logs` (the log files, deleted after 7 days; they say what Salin did and what went wrong, never the subtitles or the Gemini key). A Gemini key saved with **Set up Gemini** is in Windows Credential Manager, under "Salin/Gemini API key".
 - Uninstalling with `Uninstall-Salin.ps1` keeps the models, settings and VoiceID cards. Add `-RemoveModel` to remove them too.
 
 ## Troubleshooting
@@ -414,6 +441,7 @@ Salin remembers the window's size (and whether it was maximized), the tab and Me
 - **Find speakers makes too many speakers**: set **Speakers** to the exact number, or lower **Strictness**, or raise **Smallest**.
 - **Find speakers joins two people**: raise **Strictness**, or set the exact number of speakers; then check the voice map.
 - **Voices sound robotic in Voices only**: lower **Strength**.
+- **Something went wrong and you don't know what**: turn on developer mode and look at the **Console**, or open `logs` in Salin's folder. The log keeps the last 7 days, also after a crash.
 
 ## How VoiceID works (for contributors)
 

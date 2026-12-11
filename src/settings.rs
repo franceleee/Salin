@@ -67,6 +67,9 @@ pub struct Settings {
     /// [Claude] 1.0.17 (Franz): Live > Voice, the Gemini engine's spoken
     /// translation (off when missing).
     pub speech: crate::speech::SpeechSettings,
+    /// [Claude] 1.0.23 (Franz): the language Gemini translates into
+    /// (BCP-47, "en" when missing, as before).
+    pub gemini_target: String,
 }
 
 /// [Claude] 1.0.11: a value this Salin can't read gives its default.
@@ -100,6 +103,7 @@ impl Default for Settings {
             full_app: false,
             model_folder: None,
             speech: crate::speech::SpeechSettings::default(),
+            gemini_target: "en".to_owned(),
         }
     }
 }
@@ -176,6 +180,7 @@ mod tests {
         settings.overlay.fixed_size = true;
         settings.model_folder = Some(PathBuf::from("D:/Speech models"));
         settings.speech = crate::speech::SpeechSettings { enabled: true, voice: "Kore".to_owned(), device: Some("{0.0.0.00000000}.{test}".to_owned()), volume: 0.5 };
+        settings.gemini_target = "es".to_owned();
         save(&path, &settings).unwrap();
         match load(&path) {
             Loaded::Ok(loaded) => assert_eq!(loaded, settings),
@@ -212,6 +217,8 @@ mod tests {
                 assert_eq!(loaded.model_folder, None);
                 // [Claude] 1.0.17: older files have the voice off.
                 assert_eq!(loaded.speech, crate::speech::SpeechSettings::default());
+                // [Claude] 1.0.23: older files translate into English.
+                assert_eq!(loaded.gemini_target, "en");
             }
             _ => panic!("partial settings did not load"),
         }

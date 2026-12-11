@@ -1,8 +1,16 @@
-# Salin 1.0.22
+# Salin 1.0.23
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.23: Console and log file, Gemini into any language, one-click tray
+
+- **Console** (developer mode, Ctrl+4): every error, warning and step from every part of Salin (Audio, Whisper, Gemini, Voice, Overlay, Media, Player, VoiceID, Speakers, Songs, Models, Tray, Settings), with the time and the part, with filters, search, Copy and Open log folder.
+- **Log file**: the same lines go to `logs\salin-YYYY-MM-DD.log` in Salin's folder all the time (developer mode or not). Files older than 7 days are deleted when Salin starts. A crash is written before Salin closes, with where it happened (for native crashes, the Windows error and the DLL). The Gemini key is never written.
+- Problems that used to vanish are now recorded: the overlay failing to start, the audio queue overflowing, mpv's warnings, every Gemini disconnect and reconnect, model download failures.
+- **Translate to** (Gemini): translate into any language, not only English, for example English speech into Spanish. The subtitles and the spoken voice use it; speech already in that language isn't spoken again.
+- **Tray**: clicking Salin's icon opens the window at once. Start/Stop live translate moved to the right-click menu (with Show Salin and Close).
 
 ## 1.0.22: drag a video or sound file onto Salin
 

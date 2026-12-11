@@ -1,3 +1,4 @@
+use crate::console::{self, Part};
 use crate::events::UiEvent;
 use anyhow::{Context, Result};
 use std::collections::VecDeque;
@@ -51,12 +52,17 @@ pub fn run_system_loopback(
             .map_err(anyhow::Error::from)
             .and_then(|mut c| c.initialize_client(&format, Direction::Capture, mode.clone(), None).map(|_| c).map_err(anyhow::Error::from));
         match attempt {
-            Ok(c) => client = Some(c),
+            Ok(c) => {
+                console::info(Part::Audio, "Capturing every program's sound except Salin's own (the voice is on)");
+                client = Some(c);
+            }
             Err(error) => {
                 voice_on.store(false, Ordering::Relaxed);
-                let _ = events.send(UiEvent::Warning(format!(
+                let message = format!(
                     "The translated voice is muted for this session: Windows could not leave Salin's own sound out of what Salin listens to ({error}), so the voice would be translated again. This needs Windows 10 version 2004 or newer."
-                )));
+                );
+                console::warn(Part::Audio, message.clone());
+                let _ = events.send(UiEvent::Warning(message));
             }
         }
     }
@@ -67,6 +73,7 @@ pub fn run_system_loopback(
                 .context("could not enumerate Windows audio devices")?
                 .get_default_device(Direction::Render)
                 .context("could not find the default playback device")?;
+            console::info(Part::Audio, format!("Capturing the sound of {} (the Windows default output)", device.get_friendlyname().unwrap_or_else(|_| "an output without a name".to_owned())));
             let mut c = device.get_iaudioclient().context("could not open the playback audio endpoint")?;
             // A render endpoint plus Capture direction tells WASAPI to use system loopback.
             c.initialize_client(&format, Direction::Capture, mode, None)
@@ -119,6 +126,7 @@ pub fn run_system_loopback(
                 Ok(()) => queue_warning_sent = false,
                 Err(mpsc::TrySendError::Full(_)) => {
                     if !queue_warning_sent {
+                        console::warn(Part::Audio, "The audio queue is full: the translation engine stopped taking sound (sound is dropped until it catches up)");
                         let _ = events.send(UiEvent::Status(
                             "Audio queue is full; the translation engine has stopped reading audio".to_owned(),
                         ));
@@ -135,6 +143,7 @@ pub fn run_system_loopback(
 
     let _ = client.stop_stream();
     drop(audio_tx);
+    console::info(Part::Audio, "Stopped capturing sound");
     Ok(())
 }
 

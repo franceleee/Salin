@@ -81,6 +81,16 @@ impl SongsPage {
     }
 
     /// Library problems found at start (shown once in the window too).
+    /// [Claude] 1.0.23: the message line's text, for the console.
+    pub fn message_text(&self) -> Option<String> {
+        self.message.as_ref().map(|(text, _)| text.clone())
+    }
+
+    /// The message line's text and whether it is a problem (shown in red).
+    pub fn message_text_and_kind(&self) -> Option<(String, bool)> {
+        self.message.as_ref().map(|(text, color)| (text.clone(), *color == BAD))
+    }
+
     pub fn load_problems(&self) -> Option<String> {
         self.library.lock().ok().and_then(|l| (!l.problems.is_empty()).then(|| format!("Some songs could not be loaded: {}", l.problems.join(" "))))
     }

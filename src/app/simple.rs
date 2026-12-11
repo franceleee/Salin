@@ -205,7 +205,7 @@ impl SalinApp {
 
     /// [Claude] 1.0.17 (Franz): one switch; the voice, output and volume are in the full app.
     fn simple_voice(&mut self, ui: &mut egui::Ui) {
-        simple_title(ui, "Voice", "Gemini can read the English translation aloud in a Google voice, about a second behind the speaker.");
+        simple_title(ui, "Voice", "Gemini can read the translation aloud in a Google voice, about a second behind the speaker.");
         self.voice_switch(ui);
         if self.speech.enabled {
             note(ui, "Pick the voice, the output and the volume in the full app (Live > Voice).", "Where the other voice settings are.");
@@ -257,12 +257,15 @@ impl SalinApp {
     }
 
     fn simple_translate(&mut self, ui: &mut egui::Ui) {
-        simple_title(ui, "Translate", "Which language Salin listens for. The subtitles are always in English.");
         // [Claude] 1.0.19: Gemini works the language out itself.
+        // [Claude] 1.0.23 (Franz): and translates into the language picked.
         if !self.uses_whisper() {
+            simple_title(ui, "Translate", "Gemini works out the language being spoken and translates it into the language picked here.");
+            self.target_row(ui, "salin_simple_gemini_target");
             note(ui, format!("Heard: {}", self.heard_text()), "The language Gemini hears.");
             return;
         }
+        simple_title(ui, "Translate", "Which language Salin listens for. Whisper's subtitles are always in English.");
         let modes = vec![
             (TranslationMode::AutoNonEnglish, "Automatic".to_owned()),
             (TranslationMode::AlwaysEnglish, "Always English".to_owned()),

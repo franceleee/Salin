@@ -1,3 +1,19 @@
+# Salin 1.0.23 — Console and log file, Translate to, one-click tray
+
+## What changed in 1.0.23 (Franz, 2026-12-11)
+
+- **Branch**: 1.0.23, made from 1.0.22.
+- **`console.rs`** (new): writes a log file in `logs\\` (kept 7 days), records crashes, hides API keys in what it writes. **`console_page.rs`** (new): the Console tab (Ctrl+4, only in developer mode; `tabs.rs`, `app.rs`).
+- **Logging** added to gemini.rs, audio.rs, engine.rs, speech.rs, model.rs, race.rs, overlay.rs, voiceid_page.rs, app/gemini_setup.rs, gemini_key.rs, main.rs.
+- **Translate to**: new `gemini_target` setting (`settings.rs`), used by gemini.rs, speech.rs, app.rs and app/simple.rs.
+- **Tray** (`tray.rs` rewritten): a click opens Salin; the right-click menu has Start/Stop live translate, Show Salin and Close. The old tray panel is gone.
+- **Docs**: GUIDE.md, README.md. **Version**: Cargo.toml / Cargo.lock 1.0.23, three new windows-sys features.
+
+Validation (desktop, 2026-12-11):
+- `cargo check` (CPU, 4 jobs, below-normal priority): compiles, 7 warnings, all in older code (5 "falling back to f32" in theme.rs/app.rs, 2 unread fields in events.rs).
+- `cargo test` (debug, CPU): 130 passed, 0 failed, 14 ignored.
+- **Not run**: the CUDA release build (`Build-Salin.ps1`); the autobuilder does it after the pull. The window on screen: Console tab, log file, tray click and menu, Translate to with Gemini, a real crash record.
+
 # Salin 1.0.22 — drag a video or sound file onto Salin
 
 ## What changed in 1.0.22 (Franz, 2026-12-11)

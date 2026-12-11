@@ -3,6 +3,9 @@
 
 mod app;
 mod audio;
+// [Claude] 1.0.23 (Franz): errors, warnings and crashes to the Console and a log file.
+mod console;
+mod console_page;
 mod controls;
 mod diarize;
 mod dsp;
@@ -42,6 +45,7 @@ use std::path::{Path, PathBuf};
 fn main() {
     if let Err(error) = run() {
         // Without a console, a startup failure would vanish; show it.
+        console::error(console::Part::App, format!("Salin could not start: {error:#}"));
         show_startup_error(&format!("{error:#}"));
         std::process::exit(1);
     }
@@ -64,6 +68,8 @@ fn show_startup_error(message: &str) {
 
 fn run() -> Result<()> {
     let app_dir = salin_data_dir()?;
+    // [Claude] 1.0.23: the log file starts first, so everything after is recorded.
+    console::init(&app_dir);
     let model_dir = app_dir.join("models");
     std::fs::create_dir_all(&model_dir)
         .with_context(|| format!("could not create the model folder at {}", model_dir.display()))?;
@@ -84,7 +90,10 @@ fn run() -> Result<()> {
             viewport = viewport.with_icon(picture);
             None
         }
-        Err(problem) => Some(problem),
+        Err(problem) => {
+            console::warn(console::Part::App, problem.clone());
+            Some(problem)
+        }
     };
     let options = eframe::NativeOptions { viewport, ..Default::default() };
 

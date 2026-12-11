@@ -212,6 +212,7 @@ pub fn spawn_fanout(audio_rx: Receiver<Vec<f32>>, outputs: Vec<SyncSender<Vec<f3
             Ok(vad) => Some(vad),
             Err(error) => {
                 let message = format!("The race cannot time the engines (the speech detector could not be loaded): {error}");
+                crate::console::warn(crate::console::Part::Race, message.clone());
                 let _ = events.send(UiEvent::Warning(message.clone()));
                 if let Ok(mut log) = log.lock() { log.vad_problem = Some(message); }
                 None
@@ -230,6 +231,7 @@ pub fn spawn_fanout(audio_rx: Receiver<Vec<f32>>, outputs: Vec<SyncSender<Vec<f3
                     Ok(()) => {}
                     Err(TrySendError::Full(_)) => {
                         if !full_reported {
+                            crate::console::warn(crate::console::Part::Race, "One engine stopped taking audio during the race; its times are not fair");
                             let _ = events.send(UiEvent::Warning("One engine stopped taking audio during the race; its times are not fair".to_owned()));
                             full_reported = true;
                         }
@@ -245,6 +247,7 @@ pub fn spawn_fanout(audio_rx: Receiver<Vec<f32>>, outputs: Vec<SyncSender<Vec<f3
                 let p = match vad.probability(&chunk) {
                     Ok(p) => p,
                     Err(error) => {
+                        crate::console::warn(crate::console::Part::Race, format!("The race stopped timing the engines: {error}"));
                         let _ = events.send(UiEvent::Warning(format!("The race stopped timing the engines: {error}")));
                         detector = None;
                         break;

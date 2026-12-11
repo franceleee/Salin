@@ -12,6 +12,7 @@
 //! MAX_BACKLOG (10 minutes, about 60 MB) is the oldest part dropped, with a
 //! warning.
 
+use crate::console::Part;
 use crate::events::UiEvent;
 use anyhow::{Context, Result, bail};
 use std::collections::VecDeque;
@@ -130,10 +131,12 @@ pub fn trim_backlog(queue: &mut VecDeque<f32>, max: usize) -> usize {
     extra
 }
 
-/// No voice for speech already in English: Gemini repeats it (the
-/// transcript needs that), and Salin would talk over the speaker.
-pub fn speak_language(code: Option<&str>) -> bool {
-    !code.is_some_and(|c| c.to_ascii_lowercase().starts_with("en"))
+/// No voice for speech already in the language Gemini translates into:
+/// Gemini repeats it (the transcript needs that), and Salin would talk over
+/// the speaker. [Claude] 1.0.23 (Franz): the target can be any language, not
+/// only English.
+pub fn speak_language(code: Option<&str>, target: &str) -> bool {
+    !code.is_some_and(|c| crate::gemini::same_language(c, target))
 }
 
 /// The PC's output devices: (Windows id, name). The default is not listed
@@ -162,8 +165,13 @@ pub fn output_devices() -> Result<Vec<(String, String)>> {
 /// is set. A failure is reported as a warning: the subtitles go on.
 pub fn spawn_player(device: Option<String>, live: Live, audio: Receiver<Vec<f32>>, stop: Arc<AtomicBool>, events: Sender<UiEvent>) -> std::io::Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new().name("salin-voice".to_owned()).spawn(move || {
-        if let Err(error) = play(device, live, audio, stop, &events) {
-            let _ = events.send(UiEvent::Warning(format!("The translated voice stopped (the subtitles go on): {error:#}")));
+        match play(device, live, audio, stop, &events) {
+            Ok(()) => crate::console::info(Part::Voice, "The voice player stopped"),
+            Err(error) => {
+                let message = format!("The translated voice stopped (the subtitles go on): {error:#}");
+                crate::console::error(Part::Voice, message.clone());
+                let _ = events.send(UiEvent::Warning(message));
+            }
         }
     })
 }
@@ -185,13 +193,15 @@ fn play(device: Option<String>, live: Live, audio: Receiver<Vec<f32>>, stop: Arc
     let output = match &device {
         Some(id) => match enumerator.get_device(id) {
             Ok(found) => found,
-            Err(_) => {
+            Err(error) => {
+                crate::console::warn(Part::Voice, format!("The output picked for the voice ({id}) is not connected ({error}), so the Windows default output is used."));
                 let _ = events.send(UiEvent::Warning("The output picked for the voice is not connected, so the Windows default output is used.".to_owned()));
                 enumerator.get_default_device(Direction::Render).context("could not find the default output")?
             }
         },
         None => enumerator.get_default_device(Direction::Render).context("could not find the default output")?,
     };
+    crate::console::info(Part::Voice, format!("The voice plays on {}", output.get_friendlyname().unwrap_or_else(|_| "an output without a name".to_owned())));
     let mut client = output.get_iaudioclient().context("could not open the output")?;
     let format = WaveFormat::new(32, 32, SampleType::Float, RATE, 1, None);
     let (period, _) = client.get_device_period().context("could not read the output's period")?;
@@ -218,7 +228,9 @@ fn play(device: Option<String>, live: Live, audio: Receiver<Vec<f32>>, stop: Arc
         }
         if trim_backlog(&mut queue, max) > 0 && !warned {
             warned = true;
-            let _ = events.send(UiEvent::Warning(format!("The translated voice fell {} minutes behind, so the oldest speech was skipped.", MAX_BACKLOG.as_secs() / 60)));
+            let message = format!("The translated voice fell {} minutes behind, so the oldest speech was skipped.", MAX_BACKLOG.as_secs() / 60);
+            crate::console::warn(Part::Voice, message.clone());
+            let _ = events.send(UiEvent::Warning(message));
         }
         let free = client.get_available_space_in_frames().context("could not read the output's free space")? as usize;
         if free > 0 {
@@ -288,11 +300,16 @@ mod tests {
 
     #[test]
     fn english_speech_is_not_spoken_again() {
-        assert!(!speak_language(Some("en")));
-        assert!(!speak_language(Some("en-US")));
-        assert!(speak_language(Some("fil")));
-        assert!(speak_language(Some("ja-JP")));
-        assert!(speak_language(None), "before Gemini names the language");
+        assert!(!speak_language(Some("en"), "en"));
+        assert!(!speak_language(Some("en-US"), "en"));
+        assert!(speak_language(Some("fil"), "en"));
+        assert!(speak_language(Some("ja-JP"), "en"));
+        assert!(speak_language(None, "en"), "before Gemini names the language");
+        // [Claude] 1.0.23: translating English into another language speaks
+        // English speech, and leaves speech already in the target alone.
+        assert!(speak_language(Some("en-US"), "es"));
+        assert!(!speak_language(Some("es-MX"), "es"));
+        assert!(!speak_language(Some("fil"), "tl"), "Filipino and Tagalog are one target");
     }
 
     #[test]

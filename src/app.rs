@@ -1,4 +1,6 @@
 use crate::audio;
+use crate::console::{self, Level, Part};
+use crate::console_page::ConsolePage;
 use crate::controls;
 use crate::engine;
 use crate::events::{self, Activity, EngineChoice, MusicSwitch, TranscriptEntry, TranslationMode, UiEvent};
@@ -156,12 +158,79 @@ pub struct SalinApp {
     output_devices: Option<Result<Vec<(String, String)>, String>>,
     /// [Claude] 1.0.22: the check that Windows can deliver dropped files has run.
     drop_checked: bool,
+    /// [Claude] 1.0.23 (Franz): the Console tab (developer mode), and what
+    /// the window last showed, so each new message is recorded once.
+    console_page: ConsolePage,
+    console_seen: ConsoleSeen,
+    /// [Claude] 1.0.23 (Franz): the language Gemini translates into (saved),
+    /// and the one the running Gemini session uses.
+    gemini_target: String,
+    running_target: Option<String>,
+}
+
+/// [Claude] 1.0.23: the messages the window showed last frame.
+#[derive(Default)]
+struct ConsoleSeen {
+    status: String,
+    warning: Option<String>,
+    error: Option<String>,
+    media: Option<String>,
+    songs: Option<String>,
 }
 
 impl SalinApp {
     /// [Claude] 1.0.15: a problem found before the window opened (the icon).
     pub fn show_warning(&mut self, text: String) {
         self.warning = Some(text);
+    }
+
+    /// [Claude] 1.0.23: a warning in the amber line, recorded under the part
+    /// it is about.
+    fn warn_about(&mut self, part: Part, text: String) {
+        console::warn(part, text.clone());
+        self.warning = Some(text);
+    }
+
+    /// [Claude] 1.0.23: an error in the red line, recorded under its part.
+    fn error_about(&mut self, part: Part, text: String) {
+        console::error(part, text.clone());
+        self.last_error = Some(text);
+    }
+
+    /// [Claude] 1.0.23: what the window shows (status, warnings, errors, the
+    /// Media and Songs message lines) goes to the console when it changes.
+    /// Messages a part already recorded are not recorded twice.
+    fn record_shown(&mut self) {
+        if self.status != self.console_seen.status {
+            self.console_seen.status = self.status.clone();
+            console::shown(Level::Info, Part::App, &self.status);
+        }
+        if self.warning != self.console_seen.warning {
+            self.console_seen.warning = self.warning.clone();
+            if let Some(text) = &self.warning {
+                console::shown(Level::Warning, Part::App, text);
+            }
+        }
+        if self.last_error != self.console_seen.error {
+            self.console_seen.error = self.last_error.clone();
+            if let Some(text) = &self.last_error {
+                console::shown(Level::Error, Part::App, text);
+            }
+        }
+        let media = self.voice_page.message.as_ref().map(|(text, _)| text.clone());
+        if media != self.console_seen.media {
+            self.console_seen.media = media.clone();
+            if let Some((text, color)) = &self.voice_page.message {
+                console::shown(if *color == theme::muted() { Level::Info } else { Level::Warning }, Part::Media, text);
+            }
+        }
+        let songs = self.songs.message_text();
+        if songs != self.console_seen.songs {
+            self.console_seen.songs = songs.clone();
+            if let Some((text, problem)) = self.songs.message_text_and_kind() {
+                console::shown(if problem { Level::Error } else { Level::Info }, Part::Songs, &text);
+            }
+        }
     }
 
     pub fn new(data_dir: PathBuf) -> Self {
@@ -173,7 +242,9 @@ impl SalinApp {
                 let kept = kept_as
                     .map(|path| format!(" The old file was kept as {}.", path.display()))
                     .unwrap_or_else(|| " The old file could not be copied aside.".to_owned());
-                (Settings::default(), Some(format!("Settings could not be loaded, so the defaults are used: {error}.{kept}")))
+                let problem = format!("Settings could not be loaded, so the defaults are used: {error}.{kept}");
+                console::error(Part::Settings, problem.clone());
+                (Settings::default(), Some(problem))
             }
         };
         // [Claude] 1.0.13: the models folder picked in Install model, if any.
@@ -190,7 +261,9 @@ impl SalinApp {
                 let kept = kept_as
                     .map(|path| format!(" The old file was kept as {}.", path.display()))
                     .unwrap_or_else(|| " The old file could not be copied aside.".to_owned());
-                warning = Some(format!("VoiceID cards could not be loaded, so none are shown: {error}.{kept}"));
+                let problem = format!("VoiceID cards could not be loaded, so none are shown: {error}.{kept}");
+                console::error(Part::VoiceId, problem.clone());
+                warning = Some(problem);
                 Store::default()
             }
         };
@@ -202,6 +275,7 @@ impl SalinApp {
         let voice_page = VoiceIdPage::new(data_dir.clone(), voice_model_path.clone());
         let songs = SongsPage::new(Library::load(songs::folder(&data_dir)));
         if let Some(problem) = songs.load_problems() {
+            console::warn(Part::Songs, problem.clone());
             warning = Some(match warning {
                 Some(before) => format!("{before} {problem}"),
                 None => problem,
@@ -211,6 +285,9 @@ impl SalinApp {
         let minimize_to_tray = saved.minimize_to_tray;
         let developer_mode = saved.developer_mode;
         let full_app = saved.full_app;
+        // [Claude] 1.0.23: the Console tab only exists in developer mode.
+        let saved_tab = if saved.tab == MainTab::Console && !developer_mode { MainTab::Live } else { saved.tab };
+        let gemini_target = if saved.gemini_target.trim().is_empty() { "en".to_owned() } else { saved.gemini_target.clone() };
         let saved_layout = (saved.layout, saved.live_split, saved.media_split);
         let saved_speech = saved.speech.clone();
         // [Claude] 1.0.11: Race is a developer tool; outside developer mode
@@ -260,7 +337,7 @@ impl SalinApp {
             workers: Vec::new(),
             started_at: None,
             clipboard_notice: String::new(),
-            tab: saved.tab,
+            tab: saved_tab,
             media_view: saved.media_view,
             panel_right: saved.panel_right,
             partial: String::new(),
@@ -315,6 +392,10 @@ impl SalinApp {
             speech_live: None,
             output_devices: None,
             drop_checked: false,
+            console_page: ConsolePage::default(),
+            console_seen: ConsoleSeen::default(),
+            gemini_target,
+            running_target: None,
         }
     }
 
@@ -360,6 +441,7 @@ impl SalinApp {
                     self.join_finished_workers();
                 }
                 UiEvent::EngineReady { backend } => {
+                    console::info(Part::App, format!("Live translation is running on {backend}"));
                     self.backend = backend;
                     self.starting = false;
                     self.running = true;
@@ -380,14 +462,16 @@ impl SalinApp {
                             .name("salin-system-audio".to_owned())
                             .spawn(move || {
                                 if let Err(error) = audio::run_system_loopback(stop.clone(), audio_tx, events.clone(), leave_out_salin) {
-                                    let _ = events.send(UiEvent::Error(format!("System audio capture failed: {error:#}")));
+                                    let message = format!("System audio capture failed: {error:#}");
+                                    console::error(Part::Audio, message.clone());
+                                    let _ = events.send(UiEvent::Error(message));
                                     stop.store(true, Ordering::Relaxed);
                                 }
                             });
                         if let Ok(handle) = handle {
                             self.workers.push(handle);
                         } else {
-                            self.last_error = Some("Could not start the Windows audio capture thread".to_owned());
+                            self.error_about(Part::Audio, "Could not start the Windows audio capture thread".to_owned());
                             self.stop_session();
                         }
                     }
@@ -446,10 +530,14 @@ impl SalinApp {
                 }
                 UiEvent::Music { active, song, known } => self.music_now = active.then_some((song, known)),
                 UiEvent::SessionStopped => {
+                    if self.running || self.starting {
+                        console::info(Part::App, format!("Live translation stopped{}", self.last_error.as_ref().map(|e| format!(" after an error: {e}")).unwrap_or_default()));
+                    }
                     self.music_now = None;
                     self.activity = None;
                     self.detected_at = None;
                     self.speech_live = None;
+                    self.running_target = None;
                     self.running = false;
                     self.starting = false;
                     self.stop_flag = None;
@@ -553,6 +641,11 @@ impl SalinApp {
         self.detected_at = None;
         self.activity = None;
         self.starting = true;
+        console::info(Part::App, format!(
+            "Starting live translation: engine {:?}{}",
+            engine,
+            if engine == EngineChoice::Gemini { format!(", into {}", self.target_name()) } else { format!(", {}, {:?}", self.whisper_model.name(), self.mode) }
+        ));
         self.status = format!("Loading {}", self.whisper_model.name());
         let (audio_tx, audio_rx) = mpsc::sync_channel::<Vec<f32>>(600);
         let stop = Arc::new(AtomicBool::new(false));
@@ -563,6 +656,8 @@ impl SalinApp {
             (EngineChoice::Gemini, Some(key)) => {
                 let events = self.events_tx.clone();
                 let thread_stop = stop.clone();
+                let target = self.gemini_target.clone();
+                self.running_target = Some(target.clone());
                 self.status = "Connecting to Gemini".to_owned();
                 // [Claude] 1.0.17 (Franz): the translated voice, when Voice is on at Start.
                 let mut voice_out = None;
@@ -576,12 +671,14 @@ impl SalinApp {
                             self.speech_live = Some(live);
                             voice_out = Some(gemini::VoiceOut { voice: self.speech.voice.clone(), audio: voice_tx, interruptions });
                         }
-                        Err(error) => self.warning = Some(format!("The translated voice could not start (the subtitles go on): {error}")),
+                        Err(error) => self.warn_about(Part::Voice, format!("The translated voice could not start (the subtitles go on): {error}")),
                     }
                 }
                 match thread::Builder::new().name("salin-gemini-worker".to_owned()).spawn(move || {
-                    if let Err(error) = gemini::run_gemini_worker(key, "en".to_owned(), audio_rx, events.clone(), thread_stop.clone(), voice_out) {
-                        let _ = events.send(UiEvent::Error(format!("Gemini engine failed: {error:#}")));
+                    if let Err(error) = gemini::run_gemini_worker(key, target, audio_rx, events.clone(), thread_stop.clone(), voice_out) {
+                        let message = format!("Gemini engine failed: {error:#}");
+                        console::error(Part::Gemini, message.clone());
+                        let _ = events.send(UiEvent::Error(message));
                         thread_stop.store(true, Ordering::Relaxed);
                     }
                     let _ = events.send(UiEvent::SessionStopped);
@@ -609,8 +706,11 @@ impl SalinApp {
                         race::spawn_relay(race::Racer::Gemini, gemini_events_rx, out, log, gate)?,
                     ];
                     handles.push(thread::Builder::new().name("salin-gemini-worker".to_owned()).spawn(move || {
+                        // The race compares the two engines on the same job: English.
                         if let Err(error) = gemini::run_gemini_worker(key, "en".to_owned(), gemini_audio_rx, gemini_events_tx.clone(), thread_stop.clone(), None) {
-                            let _ = gemini_events_tx.send(UiEvent::Error(format!("Gemini engine failed: {error:#}")));
+                            let message = format!("Gemini engine failed: {error:#}");
+                            console::error(Part::Gemini, message.clone());
+                            let _ = gemini_events_tx.send(UiEvent::Error(message));
                             thread_stop.store(true, Ordering::Relaxed);
                         }
                         let _ = gemini_events_tx.send(UiEvent::SessionStopped);
@@ -662,7 +762,9 @@ impl SalinApp {
                     voice,
                     music_setup,
                 ) {
-                    let _ = events.send(UiEvent::Error(format!("Translation engine failed: {error:#}")));
+                    let message = format!("Translation engine failed: {error:#}");
+                    console::error(Part::Whisper, message.clone());
+                    let _ = events.send(UiEvent::Error(message));
                     thread_stop.store(true, Ordering::Relaxed);
                 }
                 let _ = events.send(UiEvent::SessionStopped);
@@ -673,8 +775,34 @@ impl SalinApp {
                 self.starting = false;
                 self.stop_flag = None;
                 self.pending_audio_tx = None;
-                self.last_error = Some(format!("Could not start the translation worker: {error}"));
+                self.error_about(Part::Whisper, format!("Could not start the translation worker: {error}"));
                 self.status = "Could not start translation".to_owned();
+            }
+        }
+    }
+
+    /// [Claude] 1.0.23 (Franz): the languages Gemini can translate into,
+    /// English first.
+    fn target_choices(&self) -> Vec<(String, String)> {
+        let mut list = vec![("en".to_owned(), "English (en)".to_owned())];
+        list.extend(self.languages.iter().filter(|(code, _)| code != "en").map(|(code, name)| (code.clone(), format!("{name} ({code})"))));
+        list
+    }
+
+    /// The name of the language Gemini translates into.
+    fn target_name(&self) -> String {
+        self.languages.iter().find(|(code, _)| *code == self.gemini_target).map(|(_, name)| name.clone()).unwrap_or_else(|| self.gemini_target.clone())
+    }
+
+    /// [Claude] 1.0.23 (Franz): Translate to (Gemini), full app and Simple mode.
+    pub(in crate::app) fn target_row(&mut self, ui: &mut egui::Ui, id: &str) {
+        let choices = self.target_choices();
+        if controls::dropdown_row(ui, id, "Translate to", "The language Gemini translates into: the subtitles and the spoken voice. Used from the next Start.", &mut self.gemini_target, &choices) {
+            console::info(Part::Gemini, format!("Translate to changed to {} ({}); used from the next Start", self.target_name(), self.gemini_target));
+        }
+        if let Some(running) = &self.running_target {
+            if *running != self.gemini_target {
+                ui.label(RichText::new("The new language is used from the next Start (Stop, then Start).").size(10.0).color(Color32::from_rgb(230, 170, 60)));
             }
         }
     }
@@ -781,7 +909,7 @@ impl SalinApp {
         self.starting = false;
         self.stop_flag = None;
         self.pending_audio_tx = None;
-        self.last_error = Some(message);
+        self.error_about(Part::App, message);
         self.status = "Could not start translation".to_owned();
     }
 
@@ -901,15 +1029,21 @@ impl SalinApp {
 
     fn save_voice_store(&mut self) {
         if let Err(error) = voiceid::save(&self.voice_store_path, &self.voice_store) {
-            self.warning = Some(format!("VoiceID cards were not saved: {error:#}"));
+            self.warn_about(Part::VoiceId, format!("VoiceID cards were not saved: {error:#}"));
         }
         self.rebuild_matcher();
     }
 
     fn rebuild_matcher(&mut self) {
-        match self.matcher.write() {
-            Ok(mut matcher) => *matcher = Matcher::new(&self.voice_store, &self.voice_settings),
-            Err(_) => self.warning = Some("VoiceID names stopped working after an error; restart Salin.".to_owned()),
+        let failed = match self.matcher.write() {
+            Ok(mut matcher) => {
+                *matcher = Matcher::new(&self.voice_store, &self.voice_settings);
+                false
+            }
+            Err(_) => true,
+        };
+        if failed {
+            self.warn_about(Part::VoiceId, "VoiceID names stopped working after an error; restart Salin.".to_owned());
         }
         self.matcher_settings = self.voice_settings.clone();
     }
@@ -921,7 +1055,7 @@ impl SalinApp {
         let shown = self.full_app && self.tab == MainTab::Media;
         if self.media_was_shown && !shown && !self.voice_page.player.is_paused() {
             if let Err(error) = self.voice_page.player.pause() {
-                self.warning = Some(format!("The VoiceID player could not be paused: {error}"));
+                self.warn_about(Part::Player, format!("The VoiceID player could not be paused: {error}"));
             }
         }
         self.media_was_shown = shown;
@@ -1050,8 +1184,16 @@ impl SalinApp {
     /// [Claude] 1.0.11 (Franz): one page at a time: the tab row, any error
     /// or warning, then the page in front, filling the window.
     fn show_main(&mut self, ctx: &egui::Context) {
+        // [Claude] 1.0.23: the Console tab goes with developer mode.
+        if self.tab == MainTab::Console && !self.developer_mode {
+            self.tab = MainTab::Live;
+        }
+        self.console_page.pull();
+        let errors = self.console_page.error_count();
         egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::panel_fill())).show(ctx, |ui| {
-            tabs::tab_row(ui, &mut self.tab);
+            tabs::tab_row(ui, &mut self.tab, tabs::shown_tabs(self.developer_mode), |t| {
+                if t == MainTab::Console && errors > 0 { format!("Console ({errors})") } else { t.name().to_owned() }
+            });
             if self.last_error.is_some() || self.warning.is_some() {
                 ui.add_space(4.0);
                 egui::Frame::none().inner_margin(egui::Margin::symmetric(8.0, 0.0)).show(ui, |ui| {
@@ -1152,6 +1294,11 @@ impl SalinApp {
             MainTab::Guide => {
                 let inner = body.shrink2(Vec2::new(12.0, 8.0));
                 ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| guide::show_tab(ui, &mut self.guide));
+            }
+            // [Claude] 1.0.23 (Franz): developer mode's Console.
+            MainTab::Console => {
+                let inner = body.shrink2(Vec2::new(12.0, 8.0));
+                ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner), |ui| self.console_page.show_page(ui));
             }
         }
     }
@@ -1289,13 +1436,19 @@ impl SalinApp {
         // [Claude] 1.0.19 (Franz): only the sections the engine in use has.
         // Language mode, song lyrics and speaker names are Whisper's; the
         // voice is Gemini's.
-        let mut sections = if whisper { vec![0, 1, 2, 3, 4] } else { vec![1, 4] };
+        // [Claude] 1.0.23 (Franz): Gemini has Translate to (6) instead.
+        let mut sections = if whisper { vec![0, 1, 2, 3, 4] } else { vec![6, 1, 4] };
         if self.active_engine() == EngineChoice::Gemini {
             sections.push(5);
         }
         controls::flow_sections(ui, "salin_translate", sections.len(), SECTION_WIDTH, |ui, i| match sections[i] {
             4 => self.engine_section(ui),
             5 => self.voice_section(ui),
+            6 => {
+                controls::section_title(ui, "Translate");
+                self.target_row(ui, "salin_gemini_target");
+                ui.label(RichText::new("Gemini works out the language being spoken by itself and translates it into this one. Speech already in this language is written down as it is.").size(10.0).color(theme::muted()));
+            }
             0 => {
                 controls::section_title(ui, "Translate");
                 let modes = vec![
@@ -1571,14 +1724,14 @@ impl SalinApp {
                 ui.label(RichText::new(format!("Gemini stopped its own voice {stops} time{} this session.", if stops == 1 { "" } else { "s" })).size(10.0).color(theme::muted()));
             }
         }
-        let mut notes = vec!["Every sentence is spoken to the end: during long nonstop talk the voice falls behind and catches up in the pauses. Voice and Output are used from the next Start; the switch and Volume change at once. Speech already in English is not spoken again.".to_owned()];
+        let mut notes = vec!["Every sentence is spoken to the end: during long nonstop talk the voice falls behind and catches up in the pauses. Voice and Output are used from the next Start; the switch and Volume change at once. Speech already in the language it is translated into is not spoken again.".to_owned()];
         notes.push("While the voice is on, Salin doesn't listen to its own sound (the voice, and the Media player too), so the voice is never translated again.".to_owned());
         ui.label(RichText::new(notes.join(" ")).size(10.0).color(theme::muted()));
     }
 
     /// [Claude] 1.0.17: the Speak the translation switch (full app and Simple mode).
     pub(in crate::app) fn voice_switch(&mut self, ui: &mut egui::Ui) {
-        ui.checkbox(&mut self.speech.enabled, "Speak the translation").on_hover_text("Gemini reads the English translation aloud in a Google voice, about a second behind the speaker. Needs the Gemini engine.");
+        ui.checkbox(&mut self.speech.enabled, "Speak the translation").on_hover_text("Gemini reads the translation aloud in a Google voice, about a second behind the speaker. Needs the Gemini engine.");
         if self.speech.enabled && (self.running || self.starting) && self.speech_live.is_none() {
             ui.label(RichText::new("The voice starts at the next Start.").size(10.0).color(Color32::from_rgb(230, 170, 60)));
         }
@@ -1633,17 +1786,20 @@ impl SalinApp {
                 controls::section_title(ui, "Tray");
                 ui.checkbox(&mut self.minimize_to_tray, "Minimize to the tray")
                     .on_hover_text("Minimizing takes Salin off the taskbar; it keeps translating.");
-                ui.label(RichText::new("Click Salin's icon by the clock for Live translate on/off and Show full app. Right-click it to close Salin completely.").size(10.0).color(theme::muted()));
+                ui.label(RichText::new("Click Salin's icon by the clock to open Salin. Right-click it to start or stop live translation, or to close Salin completely.").size(10.0).color(theme::muted()));
                 ui.add_space(6.0);
                 ui.label(RichText::new(concat!("SALIN ", env!("CARGO_PKG_VERSION"), " · WINDOWS")).size(9.0).color(theme::muted()));
             }
             2 => {
                 // [Claude] 1.0.11 (Franz): the race lives under developer mode.
                 controls::section_title(ui, "Developer");
-                if ui.checkbox(&mut self.developer_mode, "Developer mode").on_hover_text("Shows the Whisper vs Gemini race: Race in Engine, and its results here.").changed() && !self.developer_mode && self.engine == EngineChoice::Race {
+                if ui.checkbox(&mut self.developer_mode, "Developer mode").on_hover_text("Shows the Console tab (everything Salin recorded) and the Whisper vs Gemini race: Race in Engine, and its results here.").changed() && !self.developer_mode && self.engine == EngineChoice::Race {
                     self.engine = EngineChoice::Auto;
                 }
-                ui.label(RichText::new("Adds Race to Engine (Whisper and Gemini on the same sound) and shows which one is faster on this PC.").size(10.0).color(theme::muted()));
+                ui.label(RichText::new("Adds the Console tab (Ctrl+4: every error, warning and step Salin recorded, with the time and the part it came from) and Race to Engine (Whisper and Gemini on the same sound, and which one is faster on this PC).").size(10.0).color(theme::muted()));
+                if let Some(folder) = console::log_folder() {
+                    ui.label(RichText::new(format!("Salin always writes the same lines to a log file in {} and deletes log files after {} days.", folder.display(), console::KEEP_DAYS)).size(10.0).color(theme::muted()));
+                }
             }
             4 => {
                 // [Claude] 1.0.12 (Franz): Wide or Narrow.
@@ -1784,6 +1940,7 @@ impl SalinApp {
             full_app: self.full_app,
             model_folder: (self.model_dir != self.default_model_dir).then(|| self.model_dir.clone()),
             speech: self.speech.clone(),
+            gemini_target: self.gemini_target.clone(),
         }
     }
 
@@ -1808,6 +1965,7 @@ impl SalinApp {
             Err(error) => {
                 let message = format!("Settings were not saved: {error:#}");
                 if self.settings_save_error.as_deref() != Some(message.as_str()) {
+                    console::error(Part::Settings, message.clone());
                     self.last_error = Some(message.clone());
                     self.settings_save_error = Some(message);
                 }
@@ -1885,7 +2043,7 @@ impl eframe::App for SalinApp {
         self.join_finished_workers();
         self.tray_frame(ctx, frame);
         if let Some(problem) = crate::gemini_key::take_load_problem() {
-            self.warning = Some(problem);
+            self.warn_about(Part::Gemini, problem);
         }
         self.show_top_bar(ctx);
         if self.full_app {
@@ -1924,6 +2082,7 @@ impl eframe::App for SalinApp {
         }
         self.show_overlay();
         self.save_settings_when_changed(false);
+        self.record_shown();
         ctx.request_repaint_after(Duration::from_millis(100));
     }
 }
@@ -2035,7 +2194,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let mut time = 0.0;
-        let mut pages: Vec<(MainTab, MediaView)> = vec![(MainTab::Live, MediaView::People), (MainTab::Guide, MediaView::People)];
+        let mut pages: Vec<(MainTab, MediaView)> = vec![(MainTab::Live, MediaView::People), (MainTab::Guide, MediaView::People), (MainTab::Console, MediaView::People)];
         pages.extend(MediaView::ALL.iter().map(|(v, _, _)| (MainTab::Media, *v)));
         for (developer, layout) in [(false, tabs::PageLayout::Wide), (true, tabs::PageLayout::Wide), (false, tabs::PageLayout::Narrow), (true, tabs::PageLayout::Narrow)] {
             app.developer_mode = developer;

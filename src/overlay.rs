@@ -275,7 +275,7 @@ mod native {
     pub fn start(shared_state: SharedOverlay) {
         let result = std::thread::Builder::new().name("salin-overlay".to_owned()).spawn(move || unsafe { run(shared_state) });
         if let Err(error) = result {
-            eprintln!("Salin could not start the subtitle overlay thread: {error}");
+            crate::console::error(crate::console::Part::Overlay, format!("Salin could not start the subtitle overlay thread: {error}"));
         }
     }
 
@@ -287,12 +287,18 @@ mod native {
             SuppressBackgroundThread: 0,
             SuppressExternalCodecs: 0,
         };
-        if unsafe { GdiplusStartup(&mut token, &input, std::ptr::null_mut()) } != GP_OK {
+        let started = unsafe { GdiplusStartup(&mut token, &input, std::ptr::null_mut()) };
+        if started != GP_OK {
+            // [Claude] 1.0.23: this used to fail without a word.
+            crate::console::error(crate::console::Part::Overlay, format!("The subtitle overlay could not start: GDI+ failed to start (status {started})"));
             return;
         }
         let families = unsafe { installed_font_families() };
         let (position, size) = {
-            let Ok(mut state) = shared_state.lock() else { return };
+            let Ok(mut state) = shared_state.lock() else {
+                crate::console::error(crate::console::Part::Overlay, "The subtitle overlay could not start: its settings could not be read after an earlier crash");
+                return;
+            };
             state.font_families = families;
             (state.position, state.size)
         };
@@ -335,8 +341,10 @@ mod native {
             )
         };
         if hwnd.is_null() {
+            crate::console::error(crate::console::Part::Overlay, format!("The subtitle overlay could not start: Windows did not make its window (error {})", unsafe { windows_sys::Win32::Foundation::GetLastError() }));
             return;
         }
+        crate::console::info(crate::console::Part::Overlay, "The subtitle overlay window is open");
         HWND_CELL.with(|cell| cell.set(hwnd));
         unsafe { SetTimer(hwnd, TIMER_ID, 50, None) };
         unsafe { tick(true) };

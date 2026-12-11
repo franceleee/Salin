@@ -59,8 +59,14 @@ impl GeminiSetup {
         let done = shared.lock().ok().and_then(|mut slot| slot.take());
         if let Some(result) = done {
             self.checking = None;
+            // [Claude] 1.0.23: the check's answer goes to the console (the key never does).
+            match &result {
+                Ok(_) => crate::console::info(crate::console::Part::Gemini, "Google accepted the Gemini key"),
+                Err(problem) => crate::console::warn(crate::console::Part::Gemini, format!("Set up Gemini: {problem}")),
+            }
             if result.is_ok() {
                 if let Err(problem) = gemini_key::save(&self.key) {
+                    crate::console::error(crate::console::Part::Gemini, format!("The Gemini key could not be saved: {problem}"));
                     self.save_problem = Some(problem);
                 }
             }
@@ -116,7 +122,7 @@ impl SalinApp {
                     if ui.button("Remove key").on_hover_text("Deletes the saved key from this PC. Gemini can't run until a key is set up again.").clicked() {
                         match gemini_key::remove() {
                             Ok(()) => self.status = "Gemini key removed from this PC".to_owned(),
-                            Err(error) => self.last_error = Some(format!("The Gemini key was not removed: {error}")),
+                            Err(error) => self.error_about(crate::console::Part::Gemini, format!("The Gemini key was not removed: {error}")),
                         }
                     }
                 });

@@ -1,6 +1,6 @@
 [package]
 name = "salin"
-version = "1.0.22"
+version = "1.0.23"
 edition = "2024"
 description = "Local multilingual system-audio translation to English, with VoiceID speaker names"
 license = "MIT"
@@ -40,7 +40,8 @@ winresource = "0.1"
 [target.'cfg(windows)'.dependencies]
 wasapi = "0.27.0"
 # [Claude] 1.0.22: Win32_System_Com checks at start that files dropped from File Explorer can arrive.
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# [Claude] 1.0.23: Diagnostics_Debug/Kernel record native crashes, SystemInformation gives the log's local time.
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [profile.release]
 opt-level = 3

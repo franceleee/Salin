@@ -228,7 +228,21 @@ pub fn start_models_download(
     })
 }
 
+/// [Claude] 1.0.23: every download, its end and its error go to the console.
 fn download_file(model: &ModelFile, destination: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<()> {
+    use crate::console::{self, Part};
+    console::info(Part::Models, format!("Downloading the {} from {} to {}", model.name, model.url, destination.display()));
+    let started = std::time::Instant::now();
+    let result = download_file_inner(model, destination, cancel, progress);
+    match &result {
+        Ok(()) => console::info(Part::Models, format!("The {} was downloaded and checked ({:.0} s)", model.name, started.elapsed().as_secs_f32())),
+        Err(error) if format!("{error:#}").contains("cancelled") => console::info(Part::Models, format!("The {} download was cancelled", model.name)),
+        Err(error) => console::error(Part::Models, format!("The {} was not downloaded: {error:#}", model.name)),
+    }
+    result
+}
+
+fn download_file_inner(model: &ModelFile, destination: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(u64, Option<u64>)) -> Result<()> {
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent).context("could not create the model folder")?;
     }

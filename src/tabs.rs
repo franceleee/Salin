@@ -95,9 +95,17 @@ pub enum MainTab {
     /// The VoiceID player with People, Speakers, Map, Matching and Songs under it.
     Media,
     Guide,
+    /// [Claude] 1.0.23 (Franz): what Salin recorded (errors, warnings, what
+    /// each part did). Only shown while developer mode is on.
+    Console,
 }
 
-pub const ALL_TABS: [MainTab; 3] = [MainTab::Live, MainTab::Media, MainTab::Guide];
+pub const ALL_TABS: [MainTab; 4] = [MainTab::Live, MainTab::Media, MainTab::Guide, MainTab::Console];
+
+/// [Claude] 1.0.23: the tabs in the row; Console only in developer mode.
+pub fn shown_tabs(developer_mode: bool) -> &'static [MainTab] {
+    if developer_mode { &ALL_TABS } else { &ALL_TABS[..3] }
+}
 
 impl MainTab {
     pub fn name(self) -> &'static str {
@@ -105,6 +113,7 @@ impl MainTab {
             MainTab::Live => "Live",
             MainTab::Media => "Media",
             MainTab::Guide => "Guide",
+            MainTab::Console => "Console",
         }
     }
 
@@ -113,23 +122,27 @@ impl MainTab {
             MainTab::Live => "Live translation: the transcript, language, engine, music, speaker names, the subtitle overlay and Salin's settings.",
             MainTab::Media => "The VoiceID player and timeline, with People, Speakers, Map, Matching and Songs under it.",
             MainTab::Guide => "What every button and setting does.",
+            MainTab::Console => "Developer mode: every error, warning and step Salin recorded this session, with the time and the part it came from. The same lines are in the log file.",
         }
     }
 
-    /// Ctrl+1, Ctrl+2, Ctrl+3.
+    /// Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4.
     fn key(self) -> egui::Key {
         match self {
             MainTab::Live => egui::Key::Num1,
             MainTab::Media => egui::Key::Num2,
             MainTab::Guide => egui::Key::Num3,
+            MainTab::Console => egui::Key::Num4,
         }
     }
 }
 
 /// The tab row across the top of the page. Returns true when the tab changed.
-pub fn tab_row(ui: &mut egui::Ui, tab: &mut MainTab) -> bool {
+/// [Claude] 1.0.23: `shown` is the tabs to show (see `shown_tabs`); a name
+/// can carry a count, e.g. "Console (2)".
+pub fn tab_row(ui: &mut egui::Ui, tab: &mut MainTab, shown: &[MainTab], label: impl Fn(MainTab) -> String) -> bool {
     let before = *tab;
-    for t in ALL_TABS {
+    for &t in shown {
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, t.key())) {
             *tab = t;
         }
@@ -138,8 +151,9 @@ pub fn tab_row(ui: &mut egui::Ui, tab: &mut MainTab) -> bool {
     ui.painter().rect_filled(row, 0.0, theme::grip_fill());
     let font = egui::FontId::proportional(14.0);
     let mut x = row.left() + 6.0;
-    for (n, t) in ALL_TABS.into_iter().enumerate() {
-        let w = ui.fonts(|f| f.layout_no_wrap(t.name().to_owned(), font.clone(), Color32::WHITE).size().x) + 36.0;
+    for (n, &t) in shown.iter().enumerate() {
+        let name = label(t);
+        let w = ui.fonts(|f| f.layout_no_wrap(name.clone(), font.clone(), Color32::WHITE).size().x) + 36.0;
         let rect = egui::Rect::from_min_size(egui::pos2(x, row.top() + 2.0), egui::vec2(w, TAB_ROW - 2.0));
         let r = ui.interact(rect, egui::Id::new(("salin_main_tab", t)), egui::Sense::click());
         let on = *tab == t;
@@ -149,7 +163,7 @@ pub fn tab_row(ui: &mut egui::Ui, tab: &mut MainTab) -> bool {
             ui.painter().rect_filled(egui::Rect::from_min_size(rect.left_top(), egui::vec2(w, 2.0)), 0.0, theme::accent());
         }
         let color = if on { Color32::WHITE } else { theme::muted() };
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, t.name(), font.clone(), color);
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, &name, font.clone(), color);
         if r.on_hover_text(format!("{}  (Ctrl+{})\n{}", t.name(), n + 1, t.tip())).clicked() {
             *tab = t;
         }
@@ -190,13 +204,24 @@ mod tests {
         let key = egui::Event::Key { key: egui::Key::Num2, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
         let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events: vec![key], ..Default::default() }, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                assert!(tab_row(ui, &mut tab));
+                assert!(tab_row(ui, &mut tab, shown_tabs(false), |t| t.name().to_owned()));
             });
         });
         assert_eq!(tab, MainTab::Media);
         let json = serde_json::to_string(&MainTab::Guide).unwrap();
         assert_eq!(json, "\"guide\"");
         assert_eq!(serde_json::from_str::<MainTab>(&json).unwrap(), MainTab::Guide);
+        // [Claude] 1.0.23: Ctrl+4 is the Console only while it is shown.
+        let key4 = egui::Event::Key { key: egui::Key::Num4, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        for (developer, expected) in [(false, MainTab::Media), (true, MainTab::Console)] {
+            let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events: vec![key4.clone()], ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    tab_row(ui, &mut tab, shown_tabs(developer), |t| t.name().to_owned());
+                });
+            });
+            assert_eq!(tab, expected);
+        }
+        assert_eq!(serde_json::to_string(&MainTab::Console).unwrap(), "\"console\"");
     }
 
     /// [Claude] 1.0.12: Wide needs room; the divider keeps both panels usable.
