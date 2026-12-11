@@ -249,10 +249,15 @@ pub fn slider_u32(
 
 /// A percentage row over a 0..=255 alpha or a 0..=1 factor, shown as 0–100 %.
 pub fn slider_percent(ui: &mut egui::Ui, value: &mut f32, label: &str, help: &str, default_value: f32) -> bool {
+    slider_percent_upto(ui, value, 1.0, label, help, default_value)
+}
+
+/// [Claude] 1.0.24: a percent slider from 0 to `max` (2.0: 200 %).
+pub fn slider_percent_upto(ui: &mut egui::Ui, value: &mut f32, max: f32, label: &str, help: &str, default_value: f32) -> bool {
     let mut percent = (*value * 100.0).round();
-    let changed = slider_f32(ui, &mut percent, 0.0..=100.0, 1.0, label, " %", help, (default_value * 100.0).round());
+    let changed = slider_f32(ui, &mut percent, 0.0..=(max * 100.0).round(), 1.0, label, " %", help, (default_value * 100.0).round());
     if changed {
-        *value = (percent / 100.0).clamp(0.0, 1.0);
+        *value = (percent / 100.0).clamp(0.0, max);
     }
     changed
 }

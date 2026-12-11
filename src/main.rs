@@ -9,6 +9,7 @@ mod console_page;
 mod controls;
 mod diarize;
 mod dsp;
+mod duck;
 mod engine;
 mod events;
 // [Claude] 1.0.22 (Franz): files dragged from File Explorer onto the window.
@@ -70,6 +71,8 @@ fn run() -> Result<()> {
     let app_dir = salin_data_dir()?;
     // [Claude] 1.0.23: the log file starts first, so everything after is recorded.
     console::init(&app_dir);
+    // [Claude] 1.0.24: puts back programs' volumes left lowered by a crash.
+    duck::init(&app_dir);
     let model_dir = app_dir.join("models");
     std::fs::create_dir_all(&model_dir)
         .with_context(|| format!("could not create the model folder at {}", model_dir.display()))?;

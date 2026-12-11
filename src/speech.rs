@@ -52,13 +52,18 @@ pub struct SpeechSettings {
     pub voice: String,
     /// The output device's Windows id; None: the Windows default output.
     pub device: Option<String>,
-    /// 0..=1.
+    /// 0..=MAX_VOLUME. [Claude] 1.0.24 (Franz): above 1 the voice is boosted
+    /// (with a limiter, see `limit`).
     pub volume: f32,
+    /// [Claude] 1.0.24 (Franz): lower the other programs while the voice speaks (duck.rs).
+    pub dip: bool,
+    /// How low they go, duck::MIN_LEVEL..=1.
+    pub dip_level: f32,
 }
 
 impl Default for SpeechSettings {
     fn default() -> Self {
-        Self { enabled: false, voice: String::new(), device: None, volume: 1.0 }
+        Self { enabled: false, voice: String::new(), device: None, volume: 1.0, dip: true, dip_level: crate::duck::DEFAULT_LEVEL }
     }
 }
 
@@ -73,15 +78,47 @@ pub struct Live {
     /// Cleared when the capture could not leave Salin's sound out (audio.rs).
     pub allowed: Arc<AtomicBool>,
     volume: Arc<AtomicU32>,
+    /// [Claude] 1.0.24: how low the other programs go while the voice speaks (1: not lowered).
+    dip_level: Arc<AtomicU32>,
+    /// The level they are at now (read by the capture, audio.rs).
+    pub dip_gain: Arc<AtomicU32>,
+}
+
+/// [Claude] 1.0.24 (Franz: at 100 % in a quiet room the voice was still too
+/// quiet): the voice can be boosted to 200 %.
+pub const MAX_VOLUME: f32 = 2.0;
+
+/// Peaks above the knee are rounded off instead of clipped, so a boosted
+/// voice stays clean. Below the knee the sound is unchanged; the output never
+/// passes 1.
+pub fn limit(sample: f32) -> f32 {
+    const KNEE: f32 = 0.8;
+    let size = sample.abs();
+    if size <= KNEE {
+        return sample;
+    }
+    sample.signum() * (KNEE + (1.0 - KNEE) * ((size - KNEE) / (1.0 - KNEE)).tanh())
 }
 
 impl Live {
     pub fn new(on: bool, volume: f32) -> Self {
-        Self { on: Arc::new(AtomicBool::new(on)), interruptions: Arc::new(AtomicU32::new(0)), allowed: Arc::new(AtomicBool::new(true)), volume: Arc::new(AtomicU32::new(volume.clamp(0.0, 1.0).to_bits())) }
+        Self {
+            on: Arc::new(AtomicBool::new(on)),
+            interruptions: Arc::new(AtomicU32::new(0)),
+            allowed: Arc::new(AtomicBool::new(true)),
+            volume: Arc::new(AtomicU32::new(volume.clamp(0.0, MAX_VOLUME).to_bits())),
+            dip_level: Arc::new(AtomicU32::new(1.0f32.to_bits())),
+            dip_gain: Arc::new(AtomicU32::new(1.0f32.to_bits())),
+        }
     }
-    pub fn set(&self, on: bool, volume: f32) {
+    /// `dip`: how low the other programs go while the voice speaks (1: not lowered).
+    pub fn set(&self, on: bool, volume: f32, dip: f32) {
         self.on.store(on, Ordering::Relaxed);
-        self.volume.store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        self.volume.store(volume.clamp(0.0, MAX_VOLUME).to_bits(), Ordering::Relaxed);
+        self.dip_level.store(dip.clamp(crate::duck::MIN_LEVEL, 1.0).to_bits(), Ordering::Relaxed);
+    }
+    pub fn dip_level(&self) -> f32 {
+        f32::from_bits(self.dip_level.load(Ordering::Relaxed))
     }
     /// Heard now: switched on and allowed.
     pub fn audible(&self) -> bool {
@@ -215,6 +252,10 @@ fn play(device: Option<String>, live: Live, audio: Receiver<Vec<f32>>, stop: Arc
     client.start_stream().context("could not start the output")?;
     let mut audio_open = true;
     let mut warned = false;
+    // [Claude] 1.0.24: the other programs go down while the voice speaks.
+    let mut dipper = crate::duck::Dipper::new(live.dip_gain.clone());
+    let mut last_voice: Option<std::time::Instant> = None;
+    let mut last_tick = std::time::Instant::now();
     while !stop.load(Ordering::Relaxed) && (audio_open || !queue.is_empty()) {
         loop {
             match audio.try_recv() {
@@ -236,14 +277,21 @@ fn play(device: Option<String>, live: Live, audio: Receiver<Vec<f32>>, stop: Arc
         if free > 0 {
             let on = live.audible();
             let volume = live.volume();
+            if on && !queue.is_empty() {
+                last_voice = Some(std::time::Instant::now());
+            }
             let mut bytes = Vec::with_capacity(free * 4);
             for _ in 0..free {
                 let sample = queue.pop_front().unwrap_or(0.0);
-                let sample = if on { (sample * volume).clamp(-1.0, 1.0) } else { 0.0 };
+                let sample = if on { limit(sample * volume) } else { 0.0 };
                 bytes.extend_from_slice(&sample.to_le_bytes());
             }
             render.write_to_device(&bytes, None).context("could not write to the output")?;
         }
+        let now = std::time::Instant::now();
+        let level = if live.audible() { live.dip_level() } else { 1.0 };
+        dipper.tick(crate::duck::target(last_voice.map(|at| now - at), level), now - last_tick);
+        last_tick = now;
         let _ = event.wait_for_event(100);
     }
     let _ = client.stop_stream();
@@ -314,17 +362,29 @@ mod tests {
 
     #[test]
     fn live_switch_and_volume() {
-        let live = Live::new(true, 2.0);
-        assert_eq!(live.volume(), 1.0, "volume is kept within 0..1");
-        live.set(false, 0.25);
+        let live = Live::new(true, 3.0);
+        assert_eq!(live.volume(), MAX_VOLUME, "volume is kept within 0..MAX_VOLUME");
+        live.set(false, 0.25, 1.0);
         assert!(!live.audible());
         assert_eq!(live.volume(), 0.25);
-        live.set(true, 0.25);
+        live.set(true, 0.25, 0.0);
+        assert_eq!(live.dip_level(), crate::duck::MIN_LEVEL, "never below the lowest level");
         assert!(live.audible());
         live.allowed.store(false, Ordering::Relaxed);
         assert!(!live.audible(), "muted when Salin's sound could not be left out");
-        live.set(true, 0.25);
+        live.set(true, 0.25, 1.0);
         assert!(!live.audible(), "the switch does not undo that");
+    }
+
+    #[test]
+    fn a_boosted_voice_is_limited_not_clipped() {
+        assert_eq!(limit(0.5), 0.5, "quiet sound is untouched");
+        assert_eq!(limit(-0.8), -0.8);
+        let a = limit(1.2);
+        let b = limit(1.6);
+        assert!(a > 0.8 && a < 1.0 && b > a && b < 1.0, "{a} {b}");
+        assert_eq!(limit(-1.6), -b, "both sides alike");
+        assert!(limit(10.0) <= 1.0);
     }
 
     #[test]

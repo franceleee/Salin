@@ -179,7 +179,7 @@ mod tests {
         settings.full_app = true;
         settings.overlay.fixed_size = true;
         settings.model_folder = Some(PathBuf::from("D:/Speech models"));
-        settings.speech = crate::speech::SpeechSettings { enabled: true, voice: "Kore".to_owned(), device: Some("{0.0.0.00000000}.{test}".to_owned()), volume: 0.5 };
+        settings.speech = crate::speech::SpeechSettings { enabled: true, voice: "Kore".to_owned(), device: Some("{0.0.0.00000000}.{test}".to_owned()), volume: 0.5, dip: false, dip_level: 0.5 };
         settings.gemini_target = "es".to_owned();
         save(&path, &settings).unwrap();
         match load(&path) {

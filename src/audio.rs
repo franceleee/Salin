@@ -2,7 +2,7 @@ use crate::console::{self, Part};
 use crate::events::UiEvent;
 use anyhow::{Context, Result};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, mpsc};
 
@@ -16,11 +16,16 @@ const BLOCK_SAMPLES: usize = TARGET_RATE / 10;
 /// If Windows can't do that (it needs Windows 10 2004 or newer), the flag is
 /// cleared (the voice is muted), a warning is shown and the whole PC is
 /// captured as before.
+///
+/// [Claude] 1.0.24: `dip_gain`: how far the voice has lowered the other
+/// programs (duck.rs). What Salin hears of them is divided by it, so the
+/// translation hears them as loud as before.
 pub fn run_system_loopback(
     stop: Arc<AtomicBool>,
     audio_tx: SyncSender<Vec<f32>>,
     events: mpsc::Sender<UiEvent>,
     leave_out_salin: Option<Arc<AtomicBool>>,
+    dip_gain: Option<Arc<AtomicU32>>,
 ) -> Result<()> {
     use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat, initialize_mta};
 
@@ -103,6 +108,7 @@ pub fn run_system_loopback(
             if frames == 0 {
                 break;
             }
+            let gain = dip_gain.as_ref().map_or(1.0, |g| f32::from_bits(g.load(Ordering::Relaxed))).clamp(crate::duck::MIN_LEVEL, 1.0);
             let mut bytes = VecDeque::<u8>::new();
             capture
                 .read_from_device_to_deque(&mut bytes)
@@ -114,7 +120,7 @@ pub fn run_system_loopback(
                     bytes.pop_front().unwrap_or(0),
                     bytes.pop_front().unwrap_or(0),
                 ]);
-                pending.push(if sample.is_finite() { sample.clamp(-1.0, 1.0) } else { 0.0 });
+                pending.push(if sample.is_finite() { (sample / gain).clamp(-1.0, 1.0) } else { 0.0 });
             }
         }
 
@@ -153,6 +159,7 @@ pub fn run_system_loopback(
     _audio_tx: SyncSender<Vec<f32>>,
     _events: mpsc::Sender<UiEvent>,
     _leave_out_salin: Option<Arc<AtomicBool>>,
+    _dip_gain: Option<Arc<AtomicU32>>,
 ) -> Result<()> {
     anyhow::bail!("Salin's system-audio capture currently requires Windows 10 or 11")
 }
@@ -176,7 +183,7 @@ mod tests {
         let live = crate::speech::Live::new(true, 1.0);
         let player = crate::speech::spawn_player(None, live, voice_rx, stop.clone(), events_tx.clone()).unwrap();
         let capture_stop = stop.clone();
-        let capture = std::thread::spawn(move || run_system_loopback(capture_stop, audio_tx, events_tx, leave_out));
+        let capture = std::thread::spawn(move || run_system_loopback(capture_stop, audio_tx, events_tx, leave_out, None));
         std::thread::sleep(Duration::from_millis(300));
         let tone: Vec<f32> = (0..crate::speech::RATE * 3 / 2).map(|i| (i as f32 * 2.0 * std::f32::consts::PI * 1000.0 / crate::speech::RATE as f32).sin()).collect();
         voice_tx.send(tone).unwrap();

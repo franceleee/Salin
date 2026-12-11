@@ -1,8 +1,13 @@
-# Salin 1.0.23
+# Salin 1.0.24
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.24: a louder voice, and other sound lowered while it speaks
+
+- **Volume** (Live > Voice) goes up to **200 %**. Above 100 % the loudest peaks are rounded off, so the boosted voice doesn't crackle.
+- **Lower other sound while the voice speaks** (on by default): while the voice talks, the other programs (browser, video player…) are turned down in the Windows volume mixer to **Other sound** (30 % by default), and back up about half a second after it stops. The Windows volume itself is never touched. What Salin translates is made up for, so the translation hears the sound as before. Volumes are put back when the voice stops, when translating stops, when Salin closes, and at the next start after a crash; a program whose volume you change meanwhile is left alone.
 
 ## 1.0.23: Console and log file, Gemini into any language, one-click tray
 

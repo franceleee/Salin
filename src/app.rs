@@ -451,6 +451,8 @@ impl SalinApp {
                         let events = self.events_tx.clone();
                         // [Claude] 1.0.17: while the voice speaks, Salin's own sound is left out.
                         let leave_out_salin = self.speech_live.as_ref().map(|live| live.allowed.clone());
+                        // [Claude] 1.0.24: the capture makes up for the other programs being lowered.
+                        let dip_gain = self.speech_live.as_ref().map(|live| live.dip_gain.clone());
                         // [Claude] gemini-test debugging: SALIN_DEBUG_WAV feeds a 16 kHz mono WAV instead of the PC's sound.
                         if let Ok(wav) = std::env::var("SALIN_DEBUG_WAV") {
                             if let Ok(handle) = thread::Builder::new().name("salin-debug-wav".to_owned()).spawn(move || debug_feed_wav(&wav, audio_tx, stop)) {
@@ -461,7 +463,7 @@ impl SalinApp {
                         let handle = thread::Builder::new()
                             .name("salin-system-audio".to_owned())
                             .spawn(move || {
-                                if let Err(error) = audio::run_system_loopback(stop.clone(), audio_tx, events.clone(), leave_out_salin) {
+                                if let Err(error) = audio::run_system_loopback(stop.clone(), audio_tx, events.clone(), leave_out_salin, dip_gain) {
                                     let message = format!("System audio capture failed: {error:#}");
                                     console::error(Part::Audio, message.clone());
                                     let _ = events.send(UiEvent::Error(message));
@@ -1716,7 +1718,19 @@ impl SalinApp {
         if ui.small_button("Refresh outputs").on_hover_text("Lists the outputs again, for headphones plugged in after Salin opened.").clicked() {
             self.output_devices = None;
         }
-        controls::slider_percent(ui, &mut self.speech.volume, "Volume", "How loud the voice is. Changes at once.", 1.0);
+        // [Claude] 1.0.24 (Franz): up to 200 %; above 100 % the peaks are rounded off, not clipped.
+        controls::slider_percent_upto(ui, &mut self.speech.volume, speech::MAX_VOLUME, "Volume", "How loud the voice is. Above 100 % it is boosted; the loudest peaks are rounded off so it doesn't crackle. Changes at once.", 1.0);
+        if self.speech.volume > 1.0 {
+            ui.label(RichText::new("Boosted above 100 %.").size(10.0).color(Color32::from_rgb(230, 170, 60)));
+        }
+        // [Claude] 1.0.24 (Franz): lower the other sound while the voice speaks.
+        ui.checkbox(&mut self.speech.dip, "Lower other sound while the voice speaks").on_hover_text("While the voice speaks, the other programs (browser, video player…) are turned down in the Windows volume mixer, and back up about half a second after it stops. The Windows volume itself is not touched. What Salin translates is not made quieter.");
+        if self.speech.dip {
+            let mut percent = (self.speech.dip_level * 100.0).round();
+            if controls::slider_f32(ui, &mut percent, (crate::duck::MIN_LEVEL * 100.0)..=100.0, 5.0, "Other sound", " %", "How loud the other programs stay while the voice speaks.", (crate::duck::DEFAULT_LEVEL * 100.0).round()) {
+                self.speech.dip_level = (percent / 100.0).clamp(crate::duck::MIN_LEVEL, 1.0);
+            }
+        }
         // [Claude] 1.0.18: how often Gemini cut its own voice off this session.
         if let Some(live) = &self.speech_live {
             let stops = live.interruptions.load(Ordering::Relaxed);
@@ -1724,7 +1738,7 @@ impl SalinApp {
                 ui.label(RichText::new(format!("Gemini stopped its own voice {stops} time{} this session.", if stops == 1 { "" } else { "s" })).size(10.0).color(theme::muted()));
             }
         }
-        let mut notes = vec!["Every sentence is spoken to the end: during long nonstop talk the voice falls behind and catches up in the pauses. Voice and Output are used from the next Start; the switch and Volume change at once. Speech already in the language it is translated into is not spoken again.".to_owned()];
+        let mut notes = vec!["Every sentence is spoken to the end: during long nonstop talk the voice falls behind and catches up in the pauses. Voice and Output are used from the next Start; the switch, Volume and Lower other sound change at once. Speech already in the language it is translated into is not spoken again.".to_owned()];
         notes.push("While the voice is on, Salin doesn't listen to its own sound (the voice, and the Media player too), so the voice is never translated again.".to_owned());
         ui.label(RichText::new(notes.join(" ")).size(10.0).color(theme::muted()));
     }
@@ -2038,7 +2052,7 @@ impl eframe::App for SalinApp {
         self.sync_language_choice();
         // [Claude] 1.0.17: the Voice switch and Volume reach the player at once.
         if let Some(live) = &self.speech_live {
-            live.set(self.speech.enabled, self.speech.volume);
+            live.set(self.speech.enabled, self.speech.volume, if self.speech.dip { self.speech.dip_level } else { 1.0 });
         }
         self.join_finished_workers();
         self.tray_frame(ctx, frame);

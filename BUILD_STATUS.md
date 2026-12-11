@@ -1,3 +1,23 @@
+# Salin 1.0.24 — a louder voice, other sound lowered while it speaks
+
+## What changed in 1.0.24 (Franz, 2026-12-11)
+
+Request: the live translation voice was too quiet even at 100 % in a quiet room. Franz chose: lower the other sound while the voice speaks (safer than a big boost), plus a slight boost.
+
+- **Branch**: 1.0.24, made from 1.0.23.
+- **Boost** (`speech.rs`): Volume 0..=200 % (`MAX_VOLUME` 2.0); `limit` rounds off peaks above 0.8 with tanh (unchanged below, never past 1). The slider is `controls::slider_percent_upto`; an amber note shows above 100 %.
+- **Dipping** (`duck.rs`, new): `Dipper` runs on the voice player's thread. While the voice plays (and 600 ms after), every other program's mixer session on every connected output (not Salin's own, not system sounds) fades to `dip_level` (250 ms down, 800 ms up), through ISimpleAudioVolume (windows 0.62, already used by wasapi; no new crate build). New sessions are picked up every 500 ms. Originals are saved in `dipped-volumes.json` in Salin's folder and put back when the voice stops, on Stop, when the player ends, and by `duck::init` at the next start (on its own thread: the main thread must not start COM before the window). A session the user changes while dipped is released and left alone.
+- **Capture make-up** (`audio.rs`): the capture divides by the applied dip gain (`Live::dip_gain`), so the translation hears the same level.
+- **Settings**: `speech.dip` (on), `speech.dip_level` (0.3, 10-100 %). **UI**: Live > Voice, "Lower other sound while the voice speaks" and "Other sound".
+- **Docs**: GUIDE.md (Voice), README 1.0.24. **Version**: Cargo.toml / Cargo.lock 1.0.24.
+
+Validation (desktop, 2026-12-11):
+- `cargo check` (CPU, 4 jobs, below-normal priority): compiles; only the 7 older warnings.
+- `cargo test` (debug, CPU): 134 passed, 0 failed, 15 ignored. New: 3 `duck` tests (fade, hold, release/restore rules), `a_boosted_voice_is_limited_not_clipped`.
+- `duck::tests::lists_the_mixer` (ignored, changes nothing) on this PC: read 6 sessions (Firefox, mpv.net, Lalim, Salin, SoundKeeper), all at 100 %.
+- **Not tested**: dipping with real sound (it would have played sound at 5 am), and whether Windows' application-loopback capture really gets quieter when a program is lowered (the make-up assumes it does). Check: play a video, turn the voice on, watch Firefox's slider in the Windows volume mixer drop and come back; watch Live's level meter stay steady while the voice speaks.
+- **Not run**: the CUDA release build; the autobuilder does it after the pull.
+
 # Salin 1.0.23 — Console and log file, Translate to, one-click tray
 
 ## What changed in 1.0.23 (Franz, 2026-12-11)
