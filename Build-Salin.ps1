@@ -236,6 +236,23 @@ $cpuLog = Join-Path $ProjectRoot 'build-cpu.log'
 $builtWithCuda = $false
 
 $buildExit = 1
+
+# [Claude] 1.0.26 (Franz): a build that fails in Salin's own code (a compile
+# error, a locked salin.exe, a link error) is not a CUDA problem. Before, any
+# failure wiped the compiled Whisper and started CUDA over, once or twice
+# (20-30 minutes of nvcc). Now only a failure in whisper-rs-sys (CMake/CUDA)
+# retries; anything else stops here, shows the real error and keeps Whisper.
+function Assert-OnlyWhisperFailed([int]$ExitCode, [string]$LogFile) {
+    if ($ExitCode -eq 0) { return }
+    $whisperFailed = (Test-Path -LiteralPath $LogFile) -and (Select-String -LiteralPath $LogFile -Pattern 'custom build command for .whisper-rs-sys' -Quiet)
+    if (-not $whisperFailed) {
+        Write-Host ''
+        Write-Host '----- Last lines of the failed build -----' -ForegroundColor Red
+        if (Test-Path -LiteralPath $LogFile) { Get-Content -LiteralPath $LogFile -Tail 60 | Out-Host }
+        throw "Salin's own code did not build (exit $ExitCode; full log: $LogFile). This is not a CUDA problem, so the compiled Whisper was kept and the next build reuses it."
+    }
+}
+
 function Clear-WhisperBuild {
     # CMake refuses to reuse a build folder made by a different generator.
     & $env:ComSpec /d /c 'cargo clean --release -p whisper-rs-sys 2>&1' | Out-Host
@@ -272,6 +289,7 @@ if ($cudaAvailable) {
         Write-Host 'Using Ninja for CUDA (it worked on this PC last time).' -ForegroundColor Green
         $env:PATH = $ninjaDir + ';' + $env:PATH
         $buildExit = Invoke-CargoBuild 'build --release --features cuda' $vcVars $cudaLog 'Ninja'
+        Assert-OnlyWhisperFailed $buildExit $cudaLog
         if ($buildExit -ne 0) {
             Write-Warning "The CUDA build with Ninja failed (log: $cudaLog). Starting over with the Visual Studio generator."
             Remove-Item -LiteralPath $generatorMarker -Force -ErrorAction SilentlyContinue
@@ -285,6 +303,7 @@ if ($cudaAvailable) {
         }
         $triedVisualStudio = $true
         $buildExit = Invoke-CargoBuild 'build --release --features cuda' $vcVars $cudaLog
+        Assert-OnlyWhisperFailed $buildExit $cudaLog
         if ($buildExit -eq 0) { Save-CudaGenerator 'Visual Studio' }
     }
     if ($buildExit -ne 0 -and $triedVisualStudio -and $ninjaDir) {
@@ -296,6 +315,7 @@ if ($cudaAvailable) {
         if ($env:PATH -notlike "$ninjaDir;*") { $env:PATH = $ninjaDir + ';' + $env:PATH }
         Clear-WhisperBuild
         $buildExit = Invoke-CargoBuild 'build --release --features cuda' $vcVars $cudaLog 'Ninja'
+        Assert-OnlyWhisperFailed $buildExit $cudaLog
         if ($buildExit -eq 0) {
             # Keep the Ninja-built Whisper for the next build.
             Save-CudaGenerator 'Ninja'

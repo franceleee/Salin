@@ -1,3 +1,20 @@
+# Salin 1.0.26 — Gemini reconnects instead of stopping; builds keep Whisper
+
+## What changed in 1.0.26 (Franz, 2026-12-11)
+
+Requests: translation stopped at 05:41:39 with "the Gemini connection failed: IO error: Overlapped I/O operation is in progress. (os error 997)"; the autobuilder's full build (05:44:43) failed in Salin's step and then wiped and rebuilt Whisper's CUDA twice.
+
+- **Branch**: 1.0.26, made from 1.0.25.
+- **`gemini.rs`**: the connection is non-blocking (`set_nonblocking`, was 200/15 ms read timeouts). On Windows a timed-out read can leave the socket broken and was reported as os error 997, which `is_timeout` didn't know, so translation stopped. A send or read error that isn't "nothing yet" now reconnects (resuming the session when Gemini gave a handle), at most `MAX_BREAKS_PER_MINUTE` (3) times a minute, then stops with the reason. Each break is a Console warning. The approach (non-blocking instead of treating 997 as a timeout) came from a second Claude session's analysis.
+- **`Build-Salin.ps1`**: `Assert-OnlyWhisperFailed` after every CUDA attempt. If the log has no "custom build command for whisper-rs-sys" failure, the script prints the last 60 lines and stops without cleaning Whisper or falling back to CPU (which would also rebuild Whisper).
+- **Version**: 1.0.26.
+
+Validation (desktop, 2026-12-11):
+- `cargo check` / `cargo test` (debug, 4 jobs, below normal): 135 passed, 0 failed, 15 ignored. New: `a_broken_connection_is_reconnected_a_few_times_a_minute`.
+- `gemini_on_a_real_clip` (ignored; a 15 s Windows text-to-speech clip, written to a file, nothing played): connected, every line translated, session ended normally.
+- `Assert-OnlyWhisperFailed` with sample logs: a whisper-rs-sys failure lets the retry run; a Rust error stops with its lines; exit 0 passes. The script parses.
+- **Not tested**: a real 997 or a real dropped connection (can't be caused on purpose); a full `Build-Salin.ps1` run (the autobuilder runs it after the pull). The cause of the 05:44 failure in Salin's step is unknown: its log was overwritten by the retries. With this change the next failure shows its real error.
+
 # Salin 1.0.25 — working copy, explanations in tooltips
 
 ## What changed in 1.0.25 (Franz, 2026-12-11)

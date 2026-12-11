@@ -111,17 +111,44 @@ pub fn pcm_base64(block: &[f32]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-fn set_read_timeout(socket: &Socket, timeout: Duration) {
+/// [Claude] 1.0.26: reads return at once ("nothing yet") instead of waiting
+/// with a timeout. On Windows a read that times out can leave the connection
+/// broken (and is reported as os error 997), which stopped translation after
+/// a few minutes. Writes that can't go out yet stay queued in tungstenite and
+/// go out on the next read or send.
+fn set_nonblocking(socket: &Socket) {
     let result = match socket.get_ref() {
-        MaybeTlsStream::Plain(stream) => stream.set_read_timeout(Some(timeout)),
-        MaybeTlsStream::Rustls(stream) => stream.get_ref().set_read_timeout(Some(timeout)),
+        MaybeTlsStream::Plain(stream) => stream.set_nonblocking(true),
+        MaybeTlsStream::Rustls(stream) => stream.get_ref().set_nonblocking(true),
         _ => Ok(()),
     };
-    let _ = result;
+    if let Err(error) = result {
+        console::warn(Part::Gemini, format!("Could not make the Gemini connection non-blocking: {error}"));
+    }
 }
 
 fn is_timeout(error: &tungstenite::Error) -> bool {
-    matches!(error, tungstenite::Error::Io(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut))
+    matches!(error, tungstenite::Error::Io(e) if is_timeout_io(e))
+}
+
+/// "Nothing yet" from the non-blocking connection. Anything else (such as
+/// os error 997 from Franz's log, 05:41:39) is a broken connection, which is
+/// reconnected (see `may_reconnect_after_break`).
+fn is_timeout_io(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+}
+
+/// [Claude] 1.0.26: a connection that breaks unexpectedly is reconnected,
+/// but not more than this many times a minute (then translation stops).
+const MAX_BREAKS_PER_MINUTE: usize = 3;
+
+/// Counts a break; true while it may still be reconnected.
+fn may_reconnect_after_break(breaks: &mut std::collections::VecDeque<Instant>, now: Instant) -> bool {
+    while breaks.front().is_some_and(|at| now.duration_since(*at) > Duration::from_secs(60)) {
+        breaks.pop_front();
+    }
+    breaks.push_back(now);
+    breaks.len() <= MAX_BREAKS_PER_MINUTE
 }
 
 /// Tests only: SALIN_GEMINI_DEBUG=1 prints each server message, audio left out.
@@ -269,7 +296,7 @@ fn connect(key: &str, target: &str, voice: &str, no_interruption: bool, handle: 
     socket
         .send(Message::Text(setup_message(target, voice, no_interruption, handle, resumption).to_string().into()))
         .map_err(|e| anyhow!(scrub(format!("could not send the setup to Gemini: {e}"), key)))?;
-    set_read_timeout(&socket, Duration::from_millis(200));
+    set_nonblocking(&socket);
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
         match socket.read() {
@@ -279,21 +306,19 @@ fn connect(key: &str, target: &str, voice: &str, no_interruption: bool, handle: 
                     bail!(error);
                 }
                 if parsed.setup_complete {
-                    set_read_timeout(&socket, Duration::from_millis(15));
                     return Ok(socket);
                 }
             }
             Ok(Message::Binary(bytes)) => {
                 if let Ok(text) = std::str::from_utf8(&bytes) {
                     if parse(text).setup_complete {
-                        set_read_timeout(&socket, Duration::from_millis(15));
                         return Ok(socket);
                     }
                 }
             }
             Ok(Message::Close(frame)) => bail!(close_reason(frame.as_ref())),
             Ok(_) => {}
-            Err(e) if is_timeout(&e) => {}
+            Err(e) if is_timeout(&e) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => bail!(scrub(format!("Gemini closed the connection during setup: {e}"), key)),
         }
     }
@@ -372,6 +397,7 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
     let mut line = LineBuilder::default();
     let mut language: Option<String> = None;
     let mut reconnects = 0_u32;
+    let mut breaks = std::collections::VecDeque::<Instant>::new();
     let mut audio_open = true;
     let mut sent_seconds = 0.0_f64;
 
@@ -397,6 +423,7 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
     };
 
     while !stop.load(Ordering::Relaxed) {
+        let mut send_broke = false;
         // Send the audio waiting.
         if audio_open {
             let mut blocks = Vec::new();
@@ -413,7 +440,14 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
                 let message = json!({ "realtimeInput": { "audio": { "data": pcm_base64(&block), "mimeType": "audio/pcm;rate=16000" } } });
                 if let Err(e) = socket.send(Message::Text(message.to_string().into())) {
                     if is_timeout(&e) { continue; }
-                    bail!(scrub(format!("could not send audio to Gemini: {e}"), &key));
+                    // [Claude] 1.0.26: a broken connection is reconnected, not the end.
+                    let problem = scrub(format!("could not send audio to Gemini: {e}"), &key);
+                    if !may_reconnect_after_break(&mut breaks, Instant::now()) {
+                        bail!("{problem} (the connection broke {} times within a minute)", MAX_BREAKS_PER_MINUTE + 1);
+                    }
+                    console::warn(Part::Gemini, format!("{problem}; reconnecting"));
+                    send_broke = true;
+                    break;
                 }
             }
         } else {
@@ -421,8 +455,8 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
         }
 
         // Read what came back.
-        let mut reconnect = false;
-        loop {
+        let mut reconnect = send_broke;
+        while !reconnect {
             let incoming = match socket.read() {
                 // Gemini sends its JSON in binary frames as well as text ones.
                 Ok(Message::Text(text)) => Ok(Some(text.as_str().to_owned())),
@@ -493,7 +527,16 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
                     if handle.is_some() { reconnect = true; break; }
                     bail!("Gemini closed the connection");
                 }
-                Err(Err(e)) => bail!(scrub(format!("the Gemini connection failed: {e}"), &key)),
+                Err(Err(e)) => {
+                    // [Claude] 1.0.26: reconnect instead of stopping translation.
+                    let problem = scrub(format!("the Gemini connection failed: {e}"), &key);
+                    if !may_reconnect_after_break(&mut breaks, Instant::now()) {
+                        bail!("{problem} (the connection broke {} times within a minute)", MAX_BREAKS_PER_MINUTE + 1);
+                    }
+                    console::warn(Part::Gemini, format!("{problem} after {sent_seconds:.0} s of audio; reconnecting"));
+                    reconnect = true;
+                    break;
+                }
             }
             if reconnect { break; }
         }
@@ -537,6 +580,18 @@ pub fn run_gemini_worker(key: String, target: String, audio_rx: Receiver<Vec<f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_broken_connection_is_reconnected_a_few_times_a_minute() {
+        assert!(!is_timeout_io(&std::io::Error::from_raw_os_error(997)), "os error 997 is a broken connection: reconnect");
+        assert!(is_timeout_io(&std::io::Error::from(std::io::ErrorKind::WouldBlock)));
+        assert!(!is_timeout_io(&std::io::Error::from(std::io::ErrorKind::ConnectionReset)));
+        let mut breaks = std::collections::VecDeque::new();
+        let start = Instant::now();
+        assert!((0..MAX_BREAKS_PER_MINUTE).all(|i| may_reconnect_after_break(&mut breaks, start + Duration::from_secs(i as u64))));
+        assert!(!may_reconnect_after_break(&mut breaks, start + Duration::from_secs(10)), "too many breaks in a minute");
+        assert!(may_reconnect_after_break(&mut breaks, start + Duration::from_secs(200)), "old breaks are forgotten");
+    }
 
     #[test]
     fn setup_puts_transcription_beside_generation_config() {

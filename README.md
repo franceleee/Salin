@@ -1,8 +1,13 @@
-# Salin 1.0.25
+# Salin 1.0.26
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.26: Gemini keeps going, builds don't restart Whisper
+
+- **Gemini no longer stops after a few minutes** with "Overlapped I/O operation is in progress (os error 997)". Salin now reads Gemini's connection without waiting (non-blocking), and if the connection breaks it reconnects to the same session instead of stopping (at most 3 times a minute, then it stops and says why). Each break is in the Console.
+- **Builds**: when `Build-Salin.ps1` fails in Salin's own code, it stops and shows the real error instead of wiping the compiled Whisper and rebuilding CUDA (20-30 minutes). Only a failure inside Whisper's own build (CMake/CUDA) still retries.
 
 ## 1.0.25: copy that works, and less text on screen
 
