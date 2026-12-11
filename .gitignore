@@ -17,3 +17,6 @@ settings.damaged.json
 # A libmpv-2.dll placed for the VoiceID player.
 /mpv/
 /songs
+# [Claude] 1.0.23/1.0.24: Salin's log files and the volumes saved while other sound is lowered.
+/logs/
+dipped-volumes.json
