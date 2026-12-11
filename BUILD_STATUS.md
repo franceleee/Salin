@@ -1,3 +1,21 @@
+# Salin 1.0.25 — working copy, explanations in tooltips
+
+## What changed in 1.0.25 (Franz, 2026-12-11)
+
+Requests: move the verbose text into tooltips (as everywhere else in Franz's apps); Refresh outputs on the right; hide the Gemini key once set up; the Console's Copy copied the translation, and right-click Copy was gone.
+
+- **Branch**: 1.0.25, made from 1.0.24.
+- **Copy** (`controls::copy_checked`, `copy_notice`, `notice_color`): every copy reads the clipboard back and shows "✓ Copied …" (green) or "✗ Not copied: …" (red). Bottom bar on the Console tab: Copy copies the console lines (`ConsolePage::copy_shown`); Clear/TXT/SRT hidden there. Right-click menus: console lines, caption lines (`transcript_tab`; Simple mode shows the ✓ in the Captions header), song lyric lines, VoiceID Test lines.
+- **Tooltips** (`controls::section_title_tip`): the notes under Race, Translate, Music, Overlay, Engine (+ why Automatic picked its engine, now in the Engine dropdown's tooltip), Voice, Tray, Developer, Layout, Simple mode, Set up Gemini, song lyrics (song name), Speaker lanes, Voice map, Test, Matching tip.
+- **Gemini key**: `gemini_key_row(manage=true)` moved from Engine to Live > App > Audio and models; Engine shows only Set up Gemini when there is no key.
+- **Refresh outputs**: `controls::dropdown_row_button`, ↻ at the right end of the Output row.
+- **Version**: 1.0.25.
+
+Validation (desktop, 2026-12-11):
+- `cargo check` (4 jobs, below-normal priority): compiles; only the older warnings.
+- `cargo test` (debug, CPU): 134 passed, 0 failed, 15 ignored.
+- **Not tested on screen**: the right-click menus, the ✓/✗ lines, the tooltips, the ↻ button's place, the key under App. Check: Console tab > bottom Copy, paste somewhere; right-click a console line > Copy this line.
+
 # Salin 1.0.24 — a louder voice, other sound lowered while it speaks
 
 ## What changed in 1.0.24 (Franz, 2026-12-11)

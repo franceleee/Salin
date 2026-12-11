@@ -1777,7 +1777,8 @@ impl SpeakerFinder {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             if links.is_empty() {
-                ui.label(RichText::new("Speaker lanes · click a piece to select it · double-click: play · drag it to a lane or a person · drag its edges · right-click: more").size(10.0).color(theme::muted()));
+                // [Claude] 1.0.25 (Franz): how to use the lanes is the tooltip.
+                ui.label(RichText::new("Speaker lanes").size(10.0).color(theme::muted())).on_hover_text("Click a piece to select it · double-click: play · drag it to a lane or a person · drag its edges · right-click: more");
             } else {
                 ui.label(RichText::new("Same voice?").size(10.0).color(WARN));
                 for (a, b, score) in links.iter().take(4) {
@@ -2238,7 +2239,7 @@ impl SpeakerFinder {
     /// The voice map tab.
     pub fn map(&mut self, ui: &mut egui::Ui, store: &mut Store, s: &FindSettings) -> Vec<Action> {
         let mut actions = Vec::new();
-        controls::section_title(ui, "Voice map");
+        controls::section_title_tip(ui, "Voice map", "Each dot is a piece, coloured by speaker. Two colours mixed together: probably one person, or two very alike voices. A dot far from its colour: probably given to the wrong speaker. Drag to circle dots, click one to hear it.");
         if self.pieces.is_empty() {
             ui.label(RichText::new("Press Find speakers (Media, under the timeline, or Media > Speakers) first. Every piece then shows up here as a dot; pieces that sound alike sit close together.").size(11.0).color(theme::muted()));
             return actions;
@@ -2249,7 +2250,6 @@ impl SpeakerFinder {
             ctx_repaint(ui);
             return actions;
         }
-        ui.label(RichText::new("Each dot is a piece, coloured by speaker. Two colours mixed together: probably one person, or two very alike voices. A dot far from its colour: probably given to the wrong speaker. Drag to circle dots, click one to hear it.").size(10.0).color(theme::muted()));
         // [Claude] 1.0.3: the map grows with its panel.
         let size = ui.available_width().min((ui.available_height() - 60.0).max(240.0)).min(900.0).max(120.0);
         let (rect, response) = ui.allocate_exact_size(Vec2::new(size, size), Sense::click_and_drag());

@@ -105,6 +105,8 @@ impl SalinApp {
     /// it up, change it or remove it.
     /// [Claude] 1.0.19 (Franz): `manage`: the full app, where a set-up key can
     /// be changed or removed. Once there is a key, Simple mode shows nothing.
+    /// [Claude] 1.0.25 (Franz): `manage` is now only Live > App > Audio and
+    /// models; under Engine (full app and Simple mode) a set-up key shows nothing.
     pub(in crate::app) fn gemini_key_row(&mut self, ui: &mut egui::Ui, manage: bool) {
         let source = gemini_key::source();
         if !manage && !matches!(source, gemini_key::Source::None) {
@@ -135,10 +137,9 @@ impl SalinApp {
                 }
             }
             gemini_key::Source::None => {
-                if ui.button("Set up Gemini…").on_hover_text("Walks you through getting a key from Google and pasting it here, step by step.").clicked() {
+                if ui.button("Set up Gemini…").on_hover_text("Gemini needs a key from Google. This walks you through getting one and pasting it here, step by step.").clicked() {
                     self.gemini_setup = Some(gemini_setup::GeminiSetup::new(true));
                 }
-                ui.label(RichText::new("Gemini needs a key from Google. Set up Gemini shows you how to get one.").size(10.0).color(theme::muted()));
             }
         }
     }

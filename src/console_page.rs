@@ -42,11 +42,19 @@ pub struct ConsolePage {
     pub search: String,
     pub follow: bool,
     notice: String,
+    /// [Claude] 1.0.25 (Franz: knowing it copied correctly is a big deal):
+    /// the last copy, checked by reading the clipboard back. (worked, what, when)
+    copied: Option<(bool, String, std::time::Instant)>,
 }
+
+/// Shown this long after a copy that worked (a failed copy stays).
+const COPIED_SHOWN: std::time::Duration = std::time::Duration::from_secs(6);
+const COPIED_COLOR: Color32 = Color32::from_rgb(120, 200, 130);
+
 
 impl Default for ConsolePage {
     fn default() -> Self {
-        Self { lines: VecDeque::new(), last: 0, show: Show::All, part: None, search: String::new(), follow: true, notice: String::new() }
+        Self { lines: VecDeque::new(), last: 0, show: Show::All, part: None, search: String::new(), follow: true, notice: String::new(), copied: None }
     }
 }
 
@@ -128,11 +136,7 @@ impl ConsolePage {
         });
         ui.horizontal_wrapped(|ui| {
             if ui.button("Copy").on_hover_text("Copies the lines shown (with the filters) to the clipboard.").clicked() {
-                let text = self.shown().iter().map(|l| l.formatted()).collect::<Vec<_>>().join("\n");
-                self.notice = match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
-                    Ok(()) => "Copied".to_owned(),
-                    Err(error) => format!("Copy failed: {error}"),
-                };
+                let _ = self.copy_shown();
             }
             if ui.button("Clear").on_hover_text("Empties this page. The log file keeps every line.").clicked() {
                 self.lines.clear();
@@ -144,6 +148,15 @@ impl ConsolePage {
                         Ok(_) => String::new(),
                         Err(error) => format!("File Explorer could not be opened: {error}"),
                     };
+                }
+            }
+            // [Claude] 1.0.25: what was copied, in green, or why it wasn't, in red.
+            if let Some((worked, what, at)) = &self.copied {
+                if !*worked {
+                    ui.label(RichText::new(format!("✗ {what}")).size(12.0).strong().color(ERROR_COLOR));
+                } else if at.elapsed() < COPIED_SHOWN {
+                    ui.label(RichText::new(format!("✓ {what}")).size(12.0).strong().color(COPIED_COLOR));
+                    ui.ctx().request_repaint_after(COPIED_SHOWN.saturating_sub(at.elapsed()));
                 }
             }
             if !self.notice.is_empty() {
@@ -159,6 +172,7 @@ impl ConsolePage {
         let font = egui::FontId::monospace(12.0);
         let row_height = ui.fonts(|f| f.row_height(&font)) + 2.0;
         let mut copied = None;
+        let mut copy_all = false;
         egui::Frame::none().fill(theme::field_fill()).inner_margin(egui::Margin::same(6.0)).show(ui, |ui| {
             egui::ScrollArea::both()
                 .id_salt("salin_console_lines")
@@ -180,18 +194,51 @@ impl ConsolePage {
                         job.wrap.max_rows = 1;
                         job.wrap.break_anywhere = true;
                         let response = ui.add(egui::Label::new(job).wrap_mode(egui::TextWrapMode::Extend).sense(egui::Sense::click()));
-                        if response.on_hover_text(format!("{}\n\nClick to copy this line.", line.text)).clicked() {
+                        let response = response.on_hover_text(format!("{}\n\nClick to copy this line. Right-click for more.", line.text));
+                        if response.clicked() {
                             copied = Some(line.formatted());
                         }
+                        // [Claude] 1.0.25 (Franz): right-click copies too.
+                        response.context_menu(|ui| {
+                            if ui.button("Copy this line").clicked() {
+                                copied = Some(line.formatted());
+                                ui.close_menu();
+                            }
+                            if ui.button("Copy all lines shown").clicked() {
+                                copy_all = true;
+                                ui.close_menu();
+                            }
+                        });
                     }
                 });
         });
         if let Some(text) = copied {
-            self.notice = match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
-                Ok(()) => "Line copied".to_owned(),
-                Err(error) => format!("Copy failed: {error}"),
-            };
+            self.copy(&text, "Copied 1 line".to_owned());
         }
+        if copy_all {
+            let _ = self.copy_shown();
+        }
+    }
+
+    /// Copies the console lines shown (with the filters). Returns the
+    /// confirmation ("✓ Copied 12 console lines" or "✗ Not copied: …").
+    pub fn copy_shown(&mut self) -> String {
+        let shown = self.shown();
+        let count = shown.len();
+        let text = shown.iter().map(|l| l.formatted()).collect::<Vec<_>>().join("\n");
+        self.copy(&text, format!("Copied {count} console line{}", if count == 1 { "" } else { "s" }));
+        match &self.copied {
+            Some((true, what, _)) => format!("✓ {what}"),
+            Some((false, what, _)) => format!("✗ {what}"),
+            None => String::new(),
+        }
+    }
+
+    fn copy(&mut self, text: &str, done: String) {
+        self.copied = Some(match controls::copy_checked(text) {
+            Ok(()) => (true, done, std::time::Instant::now()),
+            Err(error) => (false, format!("Not copied: {error}"), std::time::Instant::now()),
+        });
     }
 }
 

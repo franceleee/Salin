@@ -1,8 +1,17 @@
-# Salin 1.0.24
+# Salin 1.0.25
 
 A standalone Windows desktop app that listens to PC playback audio (YouTube, videos, anything your PC plays) and shows live English subtitles over your screen, translated locally. With VoiceID, each line can start with the name of the person speaking.
 
 **Full user guide:** [GUIDE.md](GUIDE.md), also built into the app (Guide tab). It covers every feature and grows with each new one.
+
+## 1.0.25: copy that works, and less text on screen
+
+- **Copy on the Console tab** copies the console lines (the bottom bar's Copy used to copy the translation there). Clear, TXT and SRT are hidden on the Console.
+- **Right-click Copy** on Console lines (this line or all lines shown), caption lines (this line or all), song lyric lines and VoiceID Test lines.
+- **Every copy says whether it worked**: Salin reads the clipboard back, then shows a green "✓ Copied 12 console lines" or a red "✗ Not copied: why".
+- **Explanations moved into tooltips**: hover a section title (Engine, Voice, Translate, Music, Overlay, Tray, Developer, Race, Test, Voice map) or a control to read them.
+- **Gemini key**: once a key is set up, nothing about it shows under Engine. Change key… and Remove key are under Live > App > Audio and models.
+- **Refresh outputs** is a small ↻ at the right end of Voice's Output row.
 
 ## 1.0.24: a louder voice, and other sound lowered while it speaks
 

@@ -919,7 +919,7 @@ impl SalinApp {
     /// [Claude] 1.0.11 (Franz): the race gives its answer (the phrase
     /// measure), and the faster engine can be picked from here.
     fn race_section(&mut self, ui: &mut egui::Ui) {
-        controls::section_title(ui, "Race: Whisper vs Gemini");
+        controls::section_title_tip(ui, "Race: Whisper vs Gemini", "How it is measured: every three-word phrase both engines showed (live or finished), and which one showed it first. Speed is not everything: also look at which one reads better.");
         let Some(shared) = self.race.clone() else {
             ui.label(RichText::new("Pick Race in Engine and press Start. Both engines then hear the same sound, and Salin works out which one shows the same words sooner. Let it run a few minutes on a video with plenty of talking.").size(10.0).color(theme::muted()));
             return;
@@ -949,7 +949,6 @@ impl SalinApp {
         ui.label(RichText::new(format!("{} stretches of speech so far", log.speech.len())).size(10.0).color(theme::muted()));
         let lines: Vec<String> = race::Racer::BOTH.iter().map(|e| format!("{} {}", e.name(), race::summary(&log, *e).lines)).collect();
         ui.label(RichText::new(format!("Finished lines: {}.", lines.join(", "))).size(10.0).color(theme::muted()));
-        ui.label(RichText::new("How it is measured: every three-word phrase both engines showed (live or finished), and which one showed it first. Speed is not everything: also look at which one reads better.").size(10.0).color(theme::muted()));
         drop(log);
         if ui.button("Save race CSV…").clicked() {
             if let Some(path) = rfd::FileDialog::new().set_file_name("Salin race.csv").add_filter("CSV", &["csv"]).save_file() {
@@ -976,10 +975,9 @@ impl SalinApp {
         if self.entries.is_empty() {
             return;
         }
-        match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(transcript::as_plain_text(&self.entries))) {
-            Ok(()) => self.clipboard_notice = "Copied".to_owned(),
-            Err(error) => self.clipboard_notice = format!("Copy failed: {error}"),
-        }
+        // [Claude] 1.0.25 (Franz): checked, with a clear ✓ or ✗.
+        let count = self.entries.len();
+        self.clipboard_notice = controls::copy_notice(controls::copy_checked(&transcript::as_plain_text(&self.entries)), &format!("Copied {count} line{}", if count == 1 { "" } else { "s" }));
     }
 
     fn save_txt(&mut self) {
@@ -1335,10 +1333,11 @@ impl SalinApp {
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(inner).id_salt("salin_captions"), |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Captions").size(11.0).strong().color(theme::muted()))
-                    .on_hover_text("Every English line Salin writes, newest at the bottom. Turn on the floating overlay to see them over other windows instead.");
-                if self.full_app {
+                    .on_hover_text(if self.full_app { "Every English line Salin writes, newest at the bottom. Turn on the floating overlay to see them over other windows instead. Copy, TXT and SRT at the bottom save them. Right-click a line to copy it." } else { "Every English line Salin writes, newest at the bottom. Turn on the floating overlay to see them over other windows instead. Right-click a line to copy it." });
+                // [Claude] 1.0.25: Simple mode has no bottom bar, so a copy's ✓ shows here.
+                if !self.full_app && !self.clipboard_notice.is_empty() {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new("Copy, TXT and SRT at the bottom save them").size(10.0).color(theme::muted()));
+                        ui.label(RichText::new(&self.clipboard_notice).size(11.0).strong().color(controls::notice_color(&self.clipboard_notice)));
                     });
                 }
             });
@@ -1447,9 +1446,8 @@ impl SalinApp {
             4 => self.engine_section(ui),
             5 => self.voice_section(ui),
             6 => {
-                controls::section_title(ui, "Translate");
+                controls::section_title_tip(ui, "Translate", "Gemini works out the language being spoken by itself and translates it into this one. Speech already in this language is written down as it is.");
                 self.target_row(ui, "salin_gemini_target");
-                ui.label(RichText::new("Gemini works out the language being spoken by itself and translates it into this one. Speech already in this language is written down as it is.").size(10.0).color(theme::muted()));
             }
             0 => {
                 controls::section_title(ui, "Translate");
@@ -1482,11 +1480,6 @@ impl SalinApp {
             }
             2 => {
                 // [Claude] 1.0.6: song lyrics.
-                controls::section_title(ui, "Music");
-                self.music_row(ui, "salin_music");
-                if self.music_switch == MusicSwitch::Off {
-                    return;
-                }
                 let large = model::WhisperModel::LargeV3;
                 let writer = if large.is_ready(&self.model_dir) { large.name() } else { self.whisper_model.name() };
                 let isolation = self.voice_page.finder.isolation_ready();
@@ -1495,7 +1488,9 @@ impl SalinApp {
                     notes.push("Install voice isolation (Media > Speakers) so the singing is taken out of the music first; without it Auto only switches on for songs already in Media > Songs.".to_owned());
                 }
                 notes.push("Every song is saved in Media > Songs (a small fingerprint and the lines, no sound), recognised the next time it plays and shown in time with it.".to_owned());
-                ui.label(RichText::new(notes.join(" ")).size(10.0).color(theme::muted()));
+                // [Claude] 1.0.25 (Franz): the notes are the title's tooltip.
+                controls::section_title_tip(ui, "Music", &notes.join(" "));
+                self.music_row(ui, "salin_music");
             }
             _ => {
                 controls::section_title(ui, "Speaker names (VoiceID)");
@@ -1533,7 +1528,7 @@ impl SalinApp {
         controls::flow_sections(ui, "salin_overlay", sections.len(), SECTION_WIDTH, |ui, i| {
             let i = sections[i];
             if i == 0 {
-                controls::section_title(ui, "Overlay");
+                controls::section_title_tip(ui, "Overlay", "Unlocked: drag the bar along its top to move it (double-click it to put the overlay back at the bottom centre), drag any edge or corner to resize it. The bar's buttons: A− and A+ change the text size, the lock locks it, × hides it. Locked, every click passes through; hover over the overlay and click its lock to unlock it. The text keeps its size; the overlay grows when it needs more room.");
                 ui.checkbox(&mut s.enabled, "Show subtitles over other windows");
                 // [Claude] 1.0.14 (Franz): for the overlay and the captions alike.
                 ui.checkbox(&mut s.live_only, "Show only the line being spoken").on_hover_text("Only the sentence being spoken shows, here and in the overlay. When it ends it stays until the next one starts (or for Keep for). Every line is still kept for Copy, TXT and SRT.");
@@ -1548,7 +1543,6 @@ impl SalinApp {
                     if !s.live_only {
                         ui.checkbox(&mut s.show_live_line, "Show the line being spoken");
                     }
-                    ui.label(RichText::new("Unlocked: drag the bar along its top to move it (double-click it to put the overlay back at the bottom centre), drag any edge or corner to resize it. The bar's buttons: A− and A+ change the text size, the lock locks it, × hides it. Locked, every click passes through; hover over the overlay and click its lock to unlock it. The text keeps its size; the overlay grows when it needs more room.").size(10.0).color(theme::muted()));
                     controls::slider_percent(ui, &mut s.opacity, "Opacity", "Fades the whole overlay.", d.opacity);
                     if s.opacity < 0.05 {
                         s.opacity = 0.05;
@@ -1633,10 +1627,22 @@ impl SalinApp {
             engines.push((EngineChoice::Race, "Race: both side by side".to_owned()));
         }
         let before = self.engine;
+        // [Claude] 1.0.25 (Franz): why Automatic picked its engine is in the tooltip.
+        let mut help = "Automatic picks the faster engine for this PC (from the Whisper vs Gemini race). Whisper runs on this PC. Gemini runs in Google's cloud and needs a key from Google (Set up Gemini walks you through it). A new engine is used the next time you press Start.".to_owned();
+        if matches!(self.engine, EngineChoice::Auto | EngineChoice::Race) && !(with_race && self.engine == EngineChoice::Race) {
+            let why = match (self.active_engine(), cfg!(feature = "cuda")) {
+                (EngineChoice::Whisper, true) => "Automatic uses Whisper: this Salin runs Whisper on an NVIDIA card, where it showed the same words 1.4–1.9 s sooner than Gemini in the race.",
+                (EngineChoice::Whisper, false) => "Automatic uses Whisper: no Gemini key is set up. Without an NVIDIA card Whisper is slow here (about 20 s a line on a laptop processor); press Set up Gemini below to use Gemini (about 1 s).",
+                (_, true) => "Automatic uses Gemini until the Whisper model is installed (with an NVIDIA card Whisper is faster).",
+                _ => "Automatic uses Gemini: without an NVIDIA card it showed words about 1 s after the speech; Whisper on the processor took about 20 s a line.",
+            };
+            help.push_str("\n\n");
+            help.push_str(why);
+        }
         // Race isn't offered here: show it as Automatic, which is what it runs.
         let mut shown = if !with_race && self.engine == EngineChoice::Race { EngineChoice::Auto } else { self.engine };
         ui.add_enabled_ui(!self.running && !self.starting, |ui| {
-            controls::dropdown_row(ui, id, "Engine", "Automatic picks the faster engine for this PC (from the Whisper vs Gemini race). Whisper runs on this PC. Gemini runs in Google's cloud and needs a key from Google (Set up Gemini walks you through it).", &mut shown, &engines);
+            controls::dropdown_row(ui, id, "Engine", &help, &mut shown, &engines);
         });
         if shown != before && !(shown == EngineChoice::Auto && before == EngineChoice::Race && !with_race) {
             self.engine = shown;
@@ -1646,30 +1652,20 @@ impl SalinApp {
             self.engine = before;
             self.gemini_setup = Some(gemini_setup::GeminiSetup::new(true));
         }
-        if matches!(self.engine, EngineChoice::Auto | EngineChoice::Race) && !(with_race && self.engine == EngineChoice::Race) {
-            let why = match (self.active_engine(), cfg!(feature = "cuda")) {
-                (EngineChoice::Whisper, true) => "Automatic uses Whisper: this Salin runs Whisper on an NVIDIA card, where it showed the same words 1.4–1.9 s sooner than Gemini in the race.",
-                (EngineChoice::Whisper, false) => "Automatic uses Whisper: no Gemini key is set up. Without an NVIDIA card Whisper is slow here (about 20 s a line on a laptop processor); press Set up Gemini below to use Gemini (about 1 s).",
-                (_, true) => "Automatic uses Gemini until the Whisper model is installed (with an NVIDIA card Whisper is faster).",
-                _ => "Automatic uses Gemini: without an NVIDIA card it showed words about 1 s after the speech; Whisper on the processor took about 20 s a line.",
-            };
-            ui.label(RichText::new(why).size(10.0).color(theme::muted()));
-        }
     }
 
     /// [Claude] gemini-test: Whisper, Gemini or both.
     /// [Claude] 1.0.11: Automatic first; Race only in developer mode.
     fn engine_section(&mut self, ui: &mut egui::Ui) {
-        controls::section_title(ui, "Engine");
+        controls::section_title_tip(ui, "Engine", "A new engine or model is used the next time you press Start.");
         self.engine_picker(ui, "salin_engine", self.developer_mode);
         // [Claude] 1.0.13 (Franz): the key is set up from here, step by step.
+        // [Claude] 1.0.25 (Franz): once a key is set up, nothing shows here;
+        // Change key and Remove key are in Live > App > Audio and models.
         if self.offers_gemini_key() {
-            self.gemini_key_row(ui, true);
+            self.gemini_key_row(ui, false);
         }
         if !self.uses_whisper() {
-            if self.running || self.starting {
-                ui.label(RichText::new("A new engine is used the next time you press Start.").size(10.0).color(theme::muted()));
-            }
             return;
         }
         // [Claude] 1.0.5: the model list.
@@ -1685,14 +1681,11 @@ impl SalinApp {
                 self.status = if self.model_ready { "Ready".to_owned() } else { format!("{} needs to be installed", choice.name()) };
             }
         }
-        if self.running || self.starting {
-            ui.label(RichText::new("A new engine or model is used the next time you press Start.").size(10.0).color(theme::muted()));
-        }
     }
 
     /// [Claude] 1.0.17 (Franz): Voice: Gemini speaks the translation.
     fn voice_section(&mut self, ui: &mut egui::Ui) {
-        controls::section_title(ui, "Voice");
+        controls::section_title_tip(ui, "Voice", "Every sentence is spoken to the end: during long nonstop talk the voice falls behind and catches up in the pauses. Voice and Output are used from the next Start; the switch, Volume and Lower other sound change at once. Speech already in the language it is translated into is not spoken again. While the voice is on, Salin doesn't listen to its own sound (the voice, and the Media player too), so the voice is never translated again.");
         self.voice_switch(ui);
         if !self.speech.enabled {
             return;
@@ -1711,12 +1704,13 @@ impl SalinApp {
                 outputs.push((Some(id.clone()), "Saved output (not connected)".to_owned()));
             }
         }
-        controls::dropdown_row(ui, "salin_voice_output", "Output", "Where the voice plays: speakers, headphones or another output.", &mut self.speech.device, &outputs);
+        // [Claude] 1.0.25 (Franz): Refresh sits at the right end of the Output row.
+        let (_, refresh) = controls::dropdown_row_button(ui, "salin_voice_output", "Output", "Where the voice plays: speakers, headphones or another output.", &mut self.speech.device, &outputs, "↻", "Refresh outputs: lists them again, for headphones plugged in after Salin opened.");
+        if refresh {
+            self.output_devices = None;
+        }
         if let Some(Err(error)) = &self.output_devices {
             ui.label(RichText::new(format!("The outputs could not be listed: {error}")).size(10.0).color(Color32::from_rgb(230, 170, 60)));
-        }
-        if ui.small_button("Refresh outputs").on_hover_text("Lists the outputs again, for headphones plugged in after Salin opened.").clicked() {
-            self.output_devices = None;
         }
         // [Claude] 1.0.24 (Franz): up to 200 %; above 100 % the peaks are rounded off, not clipped.
         controls::slider_percent_upto(ui, &mut self.speech.volume, speech::MAX_VOLUME, "Volume", "How loud the voice is. Above 100 % it is boosted; the loudest peaks are rounded off so it doesn't crackle. Changes at once.", 1.0);
@@ -1738,9 +1732,6 @@ impl SalinApp {
                 ui.label(RichText::new(format!("Gemini stopped its own voice {stops} time{} this session.", if stops == 1 { "" } else { "s" })).size(10.0).color(theme::muted()));
             }
         }
-        let mut notes = vec!["Every sentence is spoken to the end: during long nonstop talk the voice falls behind and catches up in the pauses. Voice and Output are used from the next Start; the switch, Volume and Lower other sound change at once. Speech already in the language it is translated into is not spoken again.".to_owned()];
-        notes.push("While the voice is on, Salin doesn't listen to its own sound (the voice, and the Media player too), so the voice is never translated again.".to_owned());
-        ui.label(RichText::new(notes.join(" ")).size(10.0).color(theme::muted()));
     }
 
     /// [Claude] 1.0.17: the Speak the translation switch (full app and Simple mode).
@@ -1794,25 +1785,24 @@ impl SalinApp {
                 row(ui, "Voice isolation", if self.voice_page.finder.isolation_ready() { "Installed (runs on the CPU)" } else { "Not installed (Media > Speakers)" });
                 let cards = self.voice_store.cards.len();
                 row(ui, "VoiceIDs", &format!("{cards} card{}, {} collection{}", if cards == 1 { "" } else { "s" }, self.voice_store.collections.len(), if self.voice_store.collections.len() == 1 { "" } else { "s" }));
+                // [Claude] 1.0.25 (Franz): the Gemini key lives here once it is set up.
+                ui.add_space(4.0);
+                self.gemini_key_row(ui, true);
             }
             1 => {
                 // [Claude] 1.0.9: the tray icon.
-                controls::section_title(ui, "Tray");
+                controls::section_title_tip(ui, "Tray", "Click Salin's icon by the clock to open Salin. Right-click it to start or stop live translation, or to close Salin completely.");
                 ui.checkbox(&mut self.minimize_to_tray, "Minimize to the tray")
                     .on_hover_text("Minimizing takes Salin off the taskbar; it keeps translating.");
-                ui.label(RichText::new("Click Salin's icon by the clock to open Salin. Right-click it to start or stop live translation, or to close Salin completely.").size(10.0).color(theme::muted()));
                 ui.add_space(6.0);
                 ui.label(RichText::new(concat!("SALIN ", env!("CARGO_PKG_VERSION"), " · WINDOWS")).size(9.0).color(theme::muted()));
             }
             2 => {
                 // [Claude] 1.0.11 (Franz): the race lives under developer mode.
-                controls::section_title(ui, "Developer");
+                let log_note = console::log_folder().map(|folder| format!(" Salin always writes the same lines to a log file in {} and deletes log files after {} days.", folder.display(), console::KEEP_DAYS)).unwrap_or_default();
+                controls::section_title_tip(ui, "Developer", &format!("Adds the Console tab (Ctrl+4: every error, warning and step Salin recorded, with the time and the part it came from) and Race to Engine (Whisper and Gemini on the same sound, and which one is faster on this PC).{log_note}"));
                 if ui.checkbox(&mut self.developer_mode, "Developer mode").on_hover_text("Shows the Console tab (everything Salin recorded) and the Whisper vs Gemini race: Race in Engine, and its results here.").changed() && !self.developer_mode && self.engine == EngineChoice::Race {
                     self.engine = EngineChoice::Auto;
-                }
-                ui.label(RichText::new("Adds the Console tab (Ctrl+4: every error, warning and step Salin recorded, with the time and the part it came from) and Race to Engine (Whisper and Gemini on the same sound, and which one is faster on this PC).").size(10.0).color(theme::muted()));
-                if let Some(folder) = console::log_folder() {
-                    ui.label(RichText::new(format!("Salin always writes the same lines to a log file in {} and deletes log files after {} days.", folder.display(), console::KEEP_DAYS)).size(10.0).color(theme::muted()));
                 }
             }
             4 => {
@@ -1822,19 +1812,18 @@ impl SalinApp {
                     (tabs::PageLayout::Wide, "Wide: panels side by side".to_owned()),
                     (tabs::PageLayout::Narrow, "Narrow: one column".to_owned()),
                 ];
-                controls::dropdown_row(ui, "salin_layout", "Layout", "Wide puts the captions beside Live's settings and the player beside Media's parts. Narrow stacks each page in one column.", &mut self.layout, &layouts);
-                ui.label(RichText::new(format!(
-                    "Wide needs a window at least {} px wide; in a narrower one each page is one column. Drag the line between the panels to resize them; ↺ at its top, or a double-click on it, puts it back. While the floating overlay is on, the subtitles show there and Live's settings fill the page.",
+                let layout_help = format!(
+                    "Wide puts the captions beside Live's settings and the player beside Media's parts. Narrow stacks each page in one column. Wide needs a window at least {} px wide; in a narrower one each page is one column. Drag the line between the panels to resize them; ↺ at its top, or a double-click on it, puts it back. While the floating overlay is on, the subtitles show there and Live's settings fill the page.",
                     tabs::WIDE_MIN_WIDTH as u32
-                )).size(10.0).color(theme::muted()));
+                );
+                controls::dropdown_row(ui, "salin_layout", "Layout", &layout_help, &mut self.layout, &layouts);
             }
             5 => {
                 // [Claude] 1.0.13 (Franz): back to the simple page.
                 controls::section_title(ui, "Simple mode");
-                if ui.button("Back to Simple mode").on_hover_text("Shows the one simple page again: Start, the captions, the overlay and Translate. Salin opens on it until you press Open the full app.").clicked() {
+                if ui.button("Back to Simple mode").on_hover_text("Shows the one simple page again, with only what live subtitles need: Start, the captions, the overlay and Translate. Salin opens on it until you press Open the full app.").clicked() {
                     self.full_app = false;
                 }
-                ui.label(RichText::new("One page with only what live subtitles need.").size(10.0).color(theme::muted()));
             }
             _ => self.race_section(ui),
         });
@@ -1855,6 +1844,21 @@ impl SalinApp {
             });
             return;
         }
+        // [Claude] 1.0.25 (Franz): right-click a line to copy it, or all of them.
+        let mut copy_line: Option<String> = None;
+        let mut copy_all = false;
+        let menu = |response: egui::Response, line: String, copy_line: &mut Option<String>, copy_all: &mut bool| {
+            response.context_menu(|ui| {
+                if ui.button("Copy this line").clicked() {
+                    *copy_line = Some(line);
+                    ui.close_menu();
+                }
+                if ui.button("Copy all lines").clicked() {
+                    *copy_all = true;
+                    ui.close_menu();
+                }
+            });
+        };
         egui::ScrollArea::vertical()
             .id_salt("salin_transcript_scroll")
             .auto_shrink([false, false])
@@ -1872,11 +1876,13 @@ impl SalinApp {
                             ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 ui.label(RichText::new(format!("{tag}:")).size(13.0).strong().color(Color32::from_rgb(label.color[0], label.color[1], label.color[2])));
-                                ui.label(RichText::new(&entry.text).size(13.0));
+                                let response = ui.label(RichText::new(&entry.text).size(13.0));
+                                menu(response, format!("{tag}: {}", entry.text), &mut copy_line, &mut copy_all);
                             });
                         }
                         None => {
-                            ui.label(RichText::new(&entry.text).size(13.0));
+                            let response = ui.label(RichText::new(&entry.text).size(13.0));
+                            menu(response, entry.text.clone(), &mut copy_line, &mut copy_all);
                         }
                     }
                     ui.add_space(6.0);
@@ -1886,6 +1892,12 @@ impl SalinApp {
                     ui.label(RichText::new(&self.partial).size(13.0));
                 }
             });
+        if let Some(line) = copy_line {
+            self.clipboard_notice = controls::copy_notice(controls::copy_checked(&line), "Copied 1 line");
+        }
+        if copy_all {
+            self.copy_transcript();
+        }
     }
 
     /// [Claude] 1.0.14 (Franz): the captions with only the line being spoken
@@ -2011,6 +2023,15 @@ impl SalinApp {
                     ui.separator();
                     ui.label(RichText::new(if let Some(started) = self.started_at { format!("{}", elapsed_label(started.elapsed())) } else { "Ready".to_owned() }).monospace().size(10.0).color(theme::muted()));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // [Claude] 1.0.25 (Franz: Copy on the Console copied the translation):
+                        // on the Console tab the bar's Copy copies the console lines, and the
+                        // translation's Clear, SRT and TXT are not shown.
+                        if self.tab == MainTab::Console {
+                            if ui.button("Copy").on_hover_text("Copies the console lines shown (with the filters).").clicked() {
+                                self.clipboard_notice = self.console_page.copy_shown();
+                            }
+                            return;
+                        }
                         let has_text = !self.entries.is_empty();
                         if ui.add_enabled(has_text, egui::Button::new("Clear")).clicked() {
                             self.entries.clear();
@@ -2021,11 +2042,11 @@ impl SalinApp {
                         }
                         if ui.add_enabled(has_text, egui::Button::new("SRT")).clicked() { self.save_srt(); }
                         if ui.add_enabled(has_text, egui::Button::new("TXT")).clicked() { self.save_txt(); }
-                        if ui.add_enabled(has_text, egui::Button::new("Copy")).clicked() { self.copy_transcript(); }
+                        if ui.add_enabled(has_text, egui::Button::new("Copy")).on_hover_text("Copies the translation (every caption line).").clicked() { self.copy_transcript(); }
                     });
                 });
                 if !self.clipboard_notice.is_empty() {
-                    ui.label(RichText::new(&self.clipboard_notice).size(9.0).color(theme::muted()));
+                    ui.label(RichText::new(&self.clipboard_notice).size(11.0).strong().color(controls::notice_color(&self.clipboard_notice)));
                 }
             });
     }

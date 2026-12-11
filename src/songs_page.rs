@@ -415,7 +415,8 @@ impl SongsPage {
         };
         let Some(song) = library.get(id).cloned() else { return };
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(&song.name).size(14.0).strong());
+            // [Claude] 1.0.25 (Franz): the lyric notes are the name's tooltip.
+            ui.label(RichText::new(&song.name).size(14.0).strong()).on_hover_text("Each line shows the wording heard most often. ✓: heard the same way twice (settled). Double-click a line to fix it; your wording is never changed by later hearings.");
             if ui.small_button("✎").on_hover_text("Rename").clicked() {
                 self.renaming = Some((id, song.name.clone()));
             }
@@ -433,7 +434,6 @@ impl SongsPage {
                 self.export(&song.name, "srt", &song.to_srt(0.0));
             }
         });
-        ui.label(RichText::new("Each line shows the wording heard most often. ✓: heard the same way twice (settled). Double-click a line to fix it; your wording is never changed by later hearings.").size(10.0).color(theme::muted()));
         ui.add_space(4.0);
         let mut save = false;
         for (i, line) in song.lines.iter().enumerate() {
@@ -468,6 +468,23 @@ impl SongsPage {
                     let response = ui.add(egui::Label::new(RichText::new(&best).size(12.0)).sense(egui::Sense::click())).on_hover_text(hover);
                     if response.double_clicked() {
                         self.editing = Some((id, i, best.clone()));
+                    }
+                    // [Claude] 1.0.25 (Franz): right-click copies, with a ✓ or ✗.
+                    let mut copy = None;
+                    response.context_menu(|ui| {
+                        if ui.button("Copy this line").clicked() {
+                            copy = Some(best.clone());
+                            ui.close_menu();
+                        }
+                        if ui.button("Copy all lyrics").clicked() {
+                            copy = Some(song.lyric_lines().map(|l| l.best().trim().to_owned()).collect::<Vec<_>>().join("\n"));
+                            ui.close_menu();
+                        }
+                    });
+                    if let Some(text) = copy {
+                        let notice = crate::controls::copy_notice(crate::controls::copy_checked(&text), "Copied");
+                        let color = crate::controls::notice_color(&notice);
+                        self.message = Some((notice, color));
                     }
                     if line.edited.is_some() && ui.small_button("↺").on_hover_text("Go back to the wording heard most often").clicked() {
                         if let Some(line) = library.get_mut(id).and_then(|s| s.lines.get_mut(i)) {

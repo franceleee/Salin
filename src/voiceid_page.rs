@@ -1316,11 +1316,10 @@ impl VoiceIdPage {
 
     fn test_panel(&mut self, ui: &mut egui::Ui, store: &Store, settings: &MatchSettings) {
         ui.horizontal_wrapped(|ui| {
-            controls::section_title(ui, "Test");
+            // [Claude] 1.0.25 (Franz): the explanation is the title's tooltip.
+            controls::section_title_tip(ui, "Test", "Who each line would be given to, with the Matching settings. Click a line to hear it.");
             if let Some(progress) = self.testing {
                 ui.add(egui::ProgressBar::new(progress).desired_width(160.0).show_percentage());
-            } else {
-                ui.label(RichText::new("Who each line would be given to, with the Matching settings. Click a line to hear it.").size(10.0).color(theme::muted()));
             }
         });
         let matcher = Matcher::new(store, settings);
@@ -1347,7 +1346,7 @@ impl VoiceIdPage {
                 };
                 let row = ui.horizontal(|ui| {
                     ui.label(RichText::new(clock_fine(line.start)).monospace().size(10.0).color(if current { Color32::WHITE } else { theme::muted() }));
-                    ui.label(RichText::new(text).size(11.0).color(color));
+                    ui.label(RichText::new(text.clone()).size(11.0).color(color));
                 });
                 let response = ui.interact(row.response.rect, ui.id().with(("test_line", line.start.to_bits())), Sense::click());
                 if current {
@@ -1355,6 +1354,19 @@ impl VoiceIdPage {
                 }
                 if response.clicked() {
                     play = Some((line.start, line.end));
+                }
+                // [Claude] 1.0.25 (Franz): right-click copies the line, with a ✓ or ✗.
+                let line_text = format!("{}  {}", clock_fine(line.start), text);
+                let mut copied = None;
+                response.on_hover_text("Click to hear it. Right-click to copy it.").context_menu(|ui| {
+                    if ui.button("Copy this line").clicked() {
+                        copied = Some(controls::copy_notice(controls::copy_checked(&line_text), "Copied 1 line"));
+                        ui.close_menu();
+                    }
+                });
+                if let Some(notice) = copied {
+                    let color = controls::notice_color(&notice);
+                    self.message = Some((notice, color));
                 }
             }
         });
@@ -1831,8 +1843,8 @@ fn matching_settings(ui: &mut egui::Ui, store: &Store, s: &mut MatchSettings, is
         }
         _ => {
             let in_use = Matcher::new(store, s).card_count();
-            ui.label(RichText::new(format!("{in_use} VoiceID{} with clips in use.", if in_use == 1 { "" } else { "s" })).size(10.0).color(theme::muted()));
-            ui.label(RichText::new("Tip: open a video, press Test under the timeline, then move these sliders and watch the names change.").size(10.0).color(theme::muted()));
+            ui.label(RichText::new(format!("{in_use} VoiceID{} with clips in use.", if in_use == 1 { "" } else { "s" })).size(10.0).color(theme::muted()))
+                .on_hover_text("Tip: open a video, press Test under the timeline, then move these sliders and watch the names change.");
         }
     });
 }

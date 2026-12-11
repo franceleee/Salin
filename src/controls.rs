@@ -453,6 +453,68 @@ pub fn section_title(ui: &mut egui::Ui, title: &str) {
     ui.label(egui::RichText::new(title).size(11.0).strong().color(crate::theme::muted()));
 }
 
+/// [Claude] 1.0.25 (Franz: knowing it copied correctly is a big deal): puts
+/// `text` on the clipboard, then reads it back to be sure it is there.
+pub fn copy_checked(text: &str) -> Result<(), String> {
+    let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
+    clipboard.set_text(text.to_owned()).map_err(|e| e.to_string())?;
+    match clipboard.get_text() {
+        Ok(back) if back.replace("\r\n", "\n") == text.replace("\r\n", "\n") => Ok(()),
+        Ok(_) => Err("the clipboard holds something else (another program may have changed it)".to_owned()),
+        Err(error) => Err(format!("could not read the clipboard back: {error}")),
+    }
+}
+
+/// The confirmation shown after a copy: "✓ Copied …" or "✗ Not copied: …".
+pub fn copy_notice(result: Result<(), String>, done: &str) -> String {
+    match result {
+        Ok(()) => format!("✓ {done}"),
+        Err(error) => format!("✗ Not copied: {error}"),
+    }
+}
+
+/// Green for "✓ …", red for "✗ …", else muted.
+pub fn notice_color(text: &str) -> egui::Color32 {
+    if text.starts_with('✓') {
+        egui::Color32::from_rgb(120, 200, 130)
+    } else if text.starts_with('✗') {
+        egui::Color32::from_rgb(238, 120, 110)
+    } else {
+        crate::theme::muted()
+    }
+}
+
+/// [Claude] 1.0.25 (Franz): a section title whose explanation is its tooltip
+/// (instead of a paragraph under the section).
+pub fn section_title_tip(ui: &mut egui::Ui, title: &str, tip: &str) {
+    ui.label(egui::RichText::new(title).size(11.0).strong().color(crate::theme::muted())).on_hover_text(tip);
+}
+
+/// [Claude] 1.0.25 (Franz): `dropdown_row` with a small button at the right
+/// end of the row (e.g. refresh the list). Returns (choice changed, button clicked).
+pub fn dropdown_row_button<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    id: &str,
+    label: &str,
+    help: &str,
+    value: &mut T,
+    choices: &[(T, String)],
+    button: &str,
+    button_help: &str,
+) -> (bool, bool) {
+    let mut changed = false;
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clicked = ui.small_button(button).on_hover_text(button_help).clicked();
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                changed = dropdown_row(ui, id, label, help, value, choices);
+            });
+        });
+    });
+    (changed, clicked)
+}
+
 /// [Claude] 1.0.3: a name typed in place (double-click or F2). Some(true):
 /// keep it (Enter, or a click somewhere else); Some(false): Esc; None: still
 /// typing. Only one name is typed at a time.
